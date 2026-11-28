@@ -72,12 +72,12 @@ If the box shows **ON BATTERY**, plug it into wall power.
 
 The PiSugar S Plus has no battery gauge, so the box can't show a charge level. It does tell wall
 power from battery on GPIO 3: low = wall power, high = battery. The home page then shows a banner,
-and after 90 minutes on battery the box shuts down cleanly instead of dying when the battery runs
-flat. A full 5000 mAh battery runs a busy Pi 4 with an SSD for about 2 to 3 hours (about 6 W);
-90 minutes leaves room for a battery that wasn't full or has aged. With the PiSugar's auto-start switch ON, it starts again by itself when wall power returns.
+and after 2 hours on battery the box shuts down cleanly instead of dying when the battery runs
+flat. A full 5000 mAh battery runs a busy Pi 4 with an SSD for about 2 to 3 hours (about 6 W).
+Change the time on the admin page (Battery): shorter for a battery that is old or wasn't full. With the PiSugar's auto-start switch ON, it starts again by itself when wall power returns.
 
-- Settings: `/etc/emergencybox/power.conf`. `BATTERY_SHUTDOWN_MIN=90` (0 = never) is read every
-  few seconds, so a change needs no reinstall.
+- Settings: `/etc/emergencybox/power.conf`. `BATTERY_SHUTDOWN_MIN=120` (0 = never) is read every
+  few seconds, so a change needs no reinstall. The admin page writes the same line.
 - `PISUGAR` in `box.conf` (`auto`, `yes`, `no`): `auto` turns the watch on when GPIO 3 reads wall
   power during the install. Without a PiSugar, GPIO 3 reads high and would look like battery, so
   it stays off. Install while on wall power, or set `PISUGAR="yes"`.

@@ -6,6 +6,7 @@ POST /api/admin/logout
 GET  /api/admin/state      signed in?, settings, parts, content, USB drives, running job
 POST /api/admin/wifi       {ssid, password}                 change the hotspot (runs the installer's network part)
 POST /api/admin/passwords  {current, admin?, user?}         change the admin / shared user password
+POST /api/admin/battery    {minutes}                        battery shutdown time (power.conf, 0 = never)
 POST /api/admin/upload-check {kind, sub, name, size}       may this file go in, and under which name?
 POST /api/admin/upload?kind=..&sub=..&name=..   raw body    add a file to the content (streamed to disk)
     Movies: sub is "<library>/<Title>", and the files are named after the title (see store_name).
@@ -31,6 +32,7 @@ MAPS = E("BOXADMIN_MAPS", "/opt/fieldmap-server/data")             # fieldmap-se
 FIELDMAP = os.path.dirname(MAPS)
 RESERVE = int(E("BOXADMIN_RESERVE_GB", "5") or 0) << 30            # uploads never eat into this
 PARTS_DIR = "/etc/emergencybox/parts"
+POWER_CONF = E("BOXADMIN_POWER_CONF", "/etc/emergencybox/power.conf")    # boxd reads it every few seconds
 JF_LIBS = E("BOXADMIN_JELLYFIN_LIBRARIES", "movies:Movies shows:Shows")
 JOBDIR = "/run/emergencybox/admin-job"
 LOG = "/var/log/emergency-box-admin.log"
@@ -73,6 +75,33 @@ def log(msg):
             f.write(time.strftime("%F %T ") + msg + "\n")
     except OSError:
         pass
+
+
+# ---------- power.conf (boxd's battery settings, made by the installer) ------------------------
+def battery_get():
+    """{"pisugar": the box watches a PiSugar battery, "minutes": shutdown after this long on it}."""
+    try:
+        with open(POWER_CONF) as f:
+            vals = conf_parse(f.read())
+    except OSError:
+        return {"pisugar": False, "minutes": 0}
+    m = vals.get("BATTERY_SHUTDOWN_MIN", "")
+    return {"pisugar": vals.get("PISUGAR") == "yes", "minutes": int(m) if m.isdigit() else 120}
+
+
+def battery_set(minutes):
+    with open(POWER_CONF) as f:
+        lines = f.read().split("\n")
+    new = f"BATTERY_SHUTDOWN_MIN={minutes}"
+    for i, line in enumerate(lines):
+        if line.startswith("BATTERY_SHUTDOWN_MIN="):
+            lines[i] = new
+            break
+    else:
+        lines.insert(len(lines) - 1 if lines and lines[-1] == "" else len(lines), new)
+    with open(POWER_CONF + ".tmp", "w") as f:
+        f.write("\n".join(lines))
+    os.replace(POWER_CONF + ".tmp", POWER_CONF)
 
 
 # ---------- box.conf (the installer's settings) -------------------------------------------------
@@ -749,6 +778,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "signed_in": True,
                     "settings": {"wifi_ssid": c.get("WIFI_SSID", ""), "wifi_password": c.get("WIFI_PASSWORD", ""),
                                  "user_name": c.get("USER_NAME", "user"), "user_password": c.get("USER_PASSWORD", "")},
+                    "battery": battery_get(),
                     "parts": parts(), "content": content(), "libraries": jf_libs(), "systems": game_systems(),
                     "map_layers": MAP_LAYERS, "drives": drives(), "job": job_state()})
             if path == "/api/admin/job":
@@ -779,6 +809,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.wifi(b)
             if path == "/api/admin/passwords":
                 return self.passwords(b)
+            if path == "/api/admin/battery":
+                return self.battery(b)
             if path == "/api/admin/upload-check":
                 _, name = upload_target(b.get("kind", ""), b.get("sub", ""), b.get("name", ""), int(b.get("size") or 0))
                 return self.send(200, {"ok": True, "name": name})
@@ -831,6 +863,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         start_job("Applying the new Wi-Fi settings", installer("network", "portal", "landing"))
         log(f"wifi changed to {ssid}")
         self.send(200, {"ok": True, "message": f'The Wi-Fi restarts in a few seconds as "{ssid}". Join it with the new password, then open the box again.'})
+
+    def battery(self, b):
+        m = b.get("minutes")
+        if type(m) is not int or not 0 <= m <= 1440:
+            raise ApiError(400, "Pick a time from the list.")
+        if not battery_get()["pisugar"]:
+            raise ApiError(409, "This box has no PiSugar battery set up.")
+        battery_set(m)
+        log(f"battery shutdown after {m} min" if m else "battery shutdown off")
+        self.send(200, {"ok": True, "message": "Saved. The box uses the new time right away."})
 
     def passwords(self, b):
         cur, new_admin, new_user = b.get("current", ""), b.get("admin") or None, b.get("user") or None

@@ -77,7 +77,7 @@
 <div id="app" class="hide">
  <section class="page-head">
   <h1>Admin</h1>
-  <p class="lede">Change the Wi-Fi and passwords, add your own content, and back up My files.</p>
+  <p class="lede">Change the Wi-Fi, passwords and battery time, add your own content, and back up My files.</p>
  </section>
 
  <div class="job hide" id="job"><b id="jobT"></b><pre id="jobLog"></pre></div>
@@ -106,6 +106,16 @@
    <div class="f"><label for="pCur">CURRENT ADMIN PASSWORD</label><input id="pCur" type="password" required autocomplete="current-password"></div>
    <button class="btn sig" type="submit">Save passwords</button>
    <p class="msg" id="pMsg"></p>
+  </form>
+ </section>
+
+ <section class="sec hide" id="sBatt">
+  <h2>Battery</h2>
+  <p class="note">On battery, the box shuts itself down cleanly after this time so its data stays safe. A full battery runs the box about 2 to 3 hours; pick a shorter time if the battery is old or not always full.</p>
+  <form id="fBatt">
+   <div class="f"><label for="batMin">SHUT DOWN AFTER THIS LONG ON BATTERY</label><select id="batMin"></select></div>
+   <button class="btn sig" type="submit">Save battery time</button>
+   <p class="msg" id="batMsg"></p>
   </form>
  </section>
 
@@ -171,6 +181,7 @@ async function load() {
   S = d; show(true);
   if (!$('wName').value) { $('wName').value = d.settings.wifi_ssid; $('wPw').value = d.settings.wifi_password; }
   $('pUserName').textContent = d.settings.user_name;
+  renderBattery(d.battery);
   renderContent(); renderBackup(); renderJob(d.job);
 }
 
@@ -189,6 +200,18 @@ $('fPw').onsubmit = async e => { e.preventDefault();
   try { const d = await api('passwords', {current:$('pCur').value, admin:$('pAdmin').value, user:$('pUser').value});
     msg($('pMsg'), d.message, true); $('pCur').value = $('pAdmin').value = $('pUser').value = ''; load(); }
   catch (err) { msg($('pMsg'), err.message); } };
+
+// ----- battery (PiSugar S Plus)
+const BATT = [[30, '30 minutes'], [60, '1 hour'], [90, '1.5 hours'], [120, '2 hours'], [150, '2.5 hours'], [180, '3 hours'], [0, 'Never (the box goes off when the battery is empty)']];
+function renderBattery(b) {
+  $('sBatt').classList.toggle('hide', !b || !b.pisugar);
+  if (!b || !b.pisugar) return;
+  const opts = BATT.some(([m]) => m === b.minutes) ? BATT : [...BATT, [b.minutes, b.minutes + ' minutes']];
+  $('batMin').innerHTML = opts.map(([m, t]) => `<option value="${m}"${m === b.minutes ? ' selected' : ''}>${t}</option>`).join('');
+}
+$('fBatt').onsubmit = async e => { e.preventDefault();
+  try { const d = await api('battery', {minutes:+$('batMin').value}); msg($('batMsg'), d.message, true); }
+  catch (err) { msg($('batMsg'), err.message); } };
 
 // ----- content
 const KINDS = [

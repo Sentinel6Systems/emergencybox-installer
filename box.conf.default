@@ -55,8 +55,8 @@ EMULATORJS_ARCHIVE=""
 
 # --- Raspberry Pi only ------------------------------------------------------
 # PiSugar S Plus battery: "auto" = turned on when GPIO 3 reads wall power during the install.
-# On battery the home page warns, and the box shuts down cleanly after 90 minutes. Change that
-# time (0 = never) in /etc/emergencybox/power.conf; boxd reads it every few seconds.
+# On battery the home page warns, and the box shuts down cleanly after 2 hours. Change that
+# time on the admin page (Battery), or in /etc/emergencybox/power.conf.
 PISUGAR="auto"                             # auto, yes or no
 PI_POWER_OFF_ON_HALT="yes"                 # fully power down on shutdown (EEPROM setting)
 # USB-to-SSD bridges that freeze in UAS mode; forced to plain usb-storage. Empty = none.

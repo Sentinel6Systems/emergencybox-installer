@@ -49,17 +49,24 @@ if [ "$pisugar" = auto ]; then
   elif command -v pinctrl >/dev/null && pinctrl get 3 | grep -Eq '^ *3: *ip .*\| *lo'; then pisugar=yes
   else pisugar=no; fi
 fi
+# A file from before the admin page's Battery setting: new comments, and the old 90-minute default
+# becomes the new 120 (any other time the owner set stays)
+if [ -f "$PCONF" ] && ! grep -q 'admin page' "$PCONF"; then
+  minutes="$(sed -n 's/^BATTERY_SHUTDOWN_MIN=//p' "$PCONF")"
+  [ "$minutes" = 90 ] && minutes=120
+  rm -f "$PCONF"
+fi
 if [ ! -f "$PCONF" ]; then
   cat > "$PCONF" <<EOF
 # Read by boxd every few seconds: changes need no reinstall.
 # PISUGAR=yes watches GPIO 3 (low = wall power, high = battery). Only with a PiSugar S Plus.
 PISUGAR=$pisugar
 # Clean shutdown after this many minutes on battery (0 = never). A full 5000 mAh battery runs a
-# busy Pi 4 with an SSD about 2-3 hours; 90 leaves room for a battery that wasn't full.
+# busy Pi 4 with an SSD about 2-3 hours. Change it on the admin page (Battery).
 # The PiSugar starts the box again when wall power comes back (its auto-start switch must be ON).
-BATTERY_SHUTDOWN_MIN=90
+BATTERY_SHUTDOWN_MIN=${minutes:-120}
 EOF
-  ok "power settings: $PCONF (PISUGAR=$pisugar, shutdown after 90 min on battery)"
+  ok "power settings: $PCONF (PISUGAR=$pisugar, shutdown after ${minutes:-120} min on battery)"
 elif ! grep -qx "PISUGAR=$pisugar" "$PCONF"; then
   sed -i "s/^PISUGAR=.*/PISUGAR=$pisugar/" "$PCONF"; ok "power settings: PISUGAR=$pisugar (from box.conf)"
 else ok "power settings: $PCONF (unchanged)"; fi

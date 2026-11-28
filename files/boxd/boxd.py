@@ -577,12 +577,12 @@ def network(rng):
 # so there is no battery percentage. I2C must stay off: it would take the pin.
 # Settings in POWER_CONF, read every check (a change needs no reinstall):
 #   PISUGAR=yes|no            no = don't watch the pin (without a PiSugar it reads hi, which looks like battery)
-#   BATTERY_SHUTDOWN_MIN=90   clean shutdown after this long on battery; 0 = never
+#   BATTERY_SHUTDOWN_MIN=120  clean shutdown after this long on battery; 0 = never (Admin > Battery)
 PINCTRL = shlex.split(os.environ.get("BOXD_PINCTRL", "pinctrl get 3"))
 POWEROFF = shlex.split(os.environ.get("BOXD_POWEROFF", "systemctl poweroff"))
 POWER_CONF = os.environ.get("BOXD_POWER_CONF", "/etc/emergencybox/power.conf")
 POWER_STATE = os.path.join(STATE_DIR, "power-source.json")
-SHUTDOWN_MIN_DEFAULT = 90           # a full 5000 mAh S Plus runs a busy Pi 4 + SSD about 2-3 h
+SHUTDOWN_MIN_DEFAULT = 120          # a full 5000 mAh S Plus runs a busy Pi 4 + SSD about 2-3 h
 DEBOUNCE = 3                     # identical reads (2 s apart) before a change counts
 
 
