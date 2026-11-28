@@ -290,7 +290,7 @@ const render = d => {
   const pw = d.power || {}, wall = pw.source === 'external';
   battery(pw);
   if (pw.source === 'battery') cell('sPwr', 'ON BATTERY', null, pw.undervolt_now ? 'hot' : 'warm',
-    `${pw.undervolt_now ? 'low voltage' : mins(pw.on_battery_seconds)} · plug into wall power`);
+    pw.undervolt_now ? 'low voltage' : `for ${mins(pw.on_battery_seconds)}`);
   else if (pw.undervolt_now == null) cell('sPwr', wall ? 'OK' : '–', null, wall ? 'ok' : null, wall ? 'on wall power' : 'not available');
   else if (pw.undervolt_now) cell('sPwr', 'LOW', null, 'hot', 'under-voltage: use a better supply');
   else if (pw.throttled_now) cell('sPwr', 'THROTTLED', null, 'warm', 'slowed down to protect itself');
