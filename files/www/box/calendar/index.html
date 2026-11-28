@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e110f">
+<title>Calendar · {{BOX_NAME}}</title>
+<link rel="stylesheet" href="../assets/box.css?v={{CSS_VERSION}}">
+<link rel="stylesheet" href="../assets/board.css?v={{CSS_VERSION}}">
+</head>
+<body>
+<div class="bar"><div class="wrap">
+ <a class="mark" href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><path d="M12 7v10M7 12h10"/></svg>EMERGENCYBOX</a>
+ <span class="crumb mono">/ CALENDAR</span>
+ <div class="acts"><a class="pwr" href="../index.html">‹ <span>Home</span></a></div>
+</div></div>
+
+<main class="wrap">
+ <section class="page-head">
+  <h1>Calendar</h1>
+  <p class="lede">One shared calendar for the family: appointments, birthdays, when to rotate supplies.</p>
+ </section>
+ <div class="calhead">
+  <h2 id="mTitle"></h2>
+  <button class="btn" id="prev" type="button" aria-label="Previous month">‹</button>
+  <button class="btn" id="today" type="button">Today</button>
+  <button class="btn" id="next" type="button" aria-label="Next month">›</button>
+  <span class="sp" style="flex:1"></span>
+  <button class="btn sig" id="bAdd" type="button">＋ New event</button>
+ </div>
+ <div class="month" id="month"></div>
+ <section class="agenda"><h2 class="mono">COMING UP · NEXT 30 DAYS</h2><div id="agenda"><p class="note"><span class="spin"></span>Loading…</p></div></section>
+ <div style="height:40px"></div>
+</main>
+
+<dialog id="dDlg" class="wide" aria-label="Day">
+ <div class="dlg">
+  <h3 id="dT"></h3>
+  <div class="dayev" id="dList"></div>
+  <div class="row"><button class="btn" type="button" data-close>Close</button><button class="btn sig" id="dAdd" type="button">＋ New event this day</button></div>
+ </div>
+</dialog>
+
+<dialog id="eDlg" class="wide" aria-label="Event">
+ <form class="dlg" id="eForm" method="dialog">
+  <input type="text" id="eTitle" class="title-in" maxlength="200" placeholder="What" autocomplete="off" required>
+  <div class="two">
+   <div class="f"><label for="eDate">DATE</label><input type="date" id="eDate" required></div>
+   <div class="f"><label for="eEnd">LAST DAY (MORE THAN ONE DAY)</label><input type="date" id="eEnd"></div>
+  </div>
+  <div class="two">
+   <div class="f"><label for="eTime">FROM (EMPTY = ALL DAY)</label><input type="time" id="eTime"></div>
+   <div class="f"><label for="eEndT">TO</label><input type="time" id="eEndT"></div>
+  </div>
+  <div class="f"><label for="eRep">REPEATS</label>
+   <select id="eRep"><option value="">Does not repeat</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></div>
+  <div class="f"><label for="eNotes">NOTES</label><textarea id="eNotes" maxlength="20000" style="min-height:90px;height:120px" spellcheck="true"></textarea></div>
+  <div class="row">
+   <button class="btn warn-t" type="button" id="eDel">Delete</button>
+   <span class="sp"></span>
+   <button class="btn" type="button" data-close>Cancel</button><button class="btn sig" type="submit">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="cfDlg" aria-label="Confirm">
+ <div class="dlg">
+  <h3 id="cfT"></h3>
+  <p id="cfN"></p>
+  <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn warn" id="cfOk" type="button">OK</button></div>
+ </div>
+</dialog>
+
+<script src="../assets/box.js"></script>
+<script src="../assets/board.js"></script>
+<script>
+{
+const {$, esc} = BOX;
+const {api, toast, confirmBox, poll} = BOARD;
+let EVENTS = [], cur = null, shownDay = null;
+
+/* Days are 'YYYY-MM-DD' strings; arithmetic in UTC so summer time never shifts a day. */
+const D = s => new Date(s + 'T00:00:00Z');
+const S = d => d.toISOString().slice(0, 10);
+const add = (s, n) => { const d = D(s); d.setUTCDate(d.getUTCDate() + n); return S(d); };
+const diff = (a, b) => Math.round((D(b) - D(a)) / 864e5);
+const now = new Date(), TODAY = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+const LOC = navigator.language || 'en-US';
+// first day of the week: the browser's own (Sunday in the US, Monday in most of Europe)
+let FIRST = 0; try { const w = new Intl.Locale(LOC); FIRST = ((w.getWeekInfo ? w.getWeekInfo() : w.weekInfo) || {}).firstDay % 7 || 0; } catch {}
+const fmt = (s, o) => D(s).toLocaleDateString(LOC, {timeZone: 'UTC', ...o});
+
+// Does ev happen on day s? (repeats, and events over several days)
+function starts(ev, s) {
+  if (s < ev.date) return false;
+  const a = D(ev.date), b = D(s);
+  switch (ev.repeat) {
+    case 'weekly': return diff(ev.date, s) % 7 === 0;
+    case 'monthly': return a.getUTCDate() === b.getUTCDate();
+    case 'yearly': return a.getUTCDate() === b.getUTCDate() && a.getUTCMonth() === b.getUTCMonth();
+    default: return s === ev.date;
+  }
+}
+const span = ev => ev.end ? Math.min(diff(ev.date, ev.end), 60) : 0;
+const on = s => EVENTS.filter(ev => { for (let k = 0; k <= span(ev); k++) if (starts(ev, add(s, -k))) return true; return false; })
+  .sort((a, b) => (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title));
+const when = ev => ev.time ? ev.time + (ev.endTime ? '–' + ev.endTime : '') : 'All day';
+const REP = {weekly: 'every week', monthly: 'every month', yearly: 'every year'};
+
+let view = TODAY.slice(0, 7);   // 'YYYY-MM'
+function draw() {
+  const first = view + '-01';
+  $('mTitle').textContent = fmt(first, {month: 'long', year: 'numeric'});
+  const start = add(first, -((D(first).getUTCDay() - FIRST + 7) % 7));
+  const heads = [...Array(7)].map((_, i) => `<div class="wd mono">${fmt(add(start, i), {weekday: 'short'}).toUpperCase()}</div>`);
+  const last = new Date(Date.UTC(+view.slice(0, 4), +view.slice(5), 0)).getUTCDate();   // days in this month
+  const weeks = Math.ceil((diff(start, first) + last) / 7);
+  const days = [...Array(weeks * 7)].map((_, i) => {
+    const s = add(start, i), evs = on(s);
+    return `<button type="button" class="day${s.slice(0, 7) !== view ? ' out' : ''}${s === TODAY ? ' today' : ''}" data-d="${s}" aria-label="${fmt(s, {weekday: 'long', month: 'long', day: 'numeric'})}${evs.length ? ', ' + evs.length + ' events' : ''}">
+      <span class="n">${D(s).getUTCDate()}</span>
+      ${evs.slice(0, 3).map(ev => `<span class="ev">${ev.time ? `<span class="mono">${ev.time}</span> ` : ''}${esc(ev.title)}</span>`).join('')}
+      ${evs.length > 3 ? `<span class="more">+${evs.length - 3} more</span>` : ''}
+      ${evs.length ? `<span class="dots">${'<i></i>'.repeat(Math.min(evs.length, 4))}</span>` : ''}</button>`;
+  });
+  $('month').innerHTML = heads.join('') + days.join('');
+  // coming up: every day of the next 30 with what happens on it
+  const ag = [];
+  for (let i = 0; i < 30; i++) { const s = add(TODAY, i); on(s).forEach(ev => ag.push([s, ev])); }
+  $('agenda').innerHTML = ag.length ? ag.slice(0, 60).map(([s, ev]) => agRow(s, ev)).join('') : '<p class="empty">Nothing planned for the next 30 days.</p>';
+  if ($('dDlg').open) showDay(shownDay);
+}
+const agRow = (s, ev) => `<button type="button" class="ag" data-id="${ev.id}">
+  <span class="d mono">${s === TODAY ? 'TODAY' : fmt(s, {weekday: 'short', month: 'short', day: 'numeric'})}</span>
+  <b>${esc(ev.title)}</b><small>${when(ev)}${ev.repeat ? ' · ' + REP[ev.repeat] : ''}${ev.end ? ' · until ' + fmt(ev.end, {month: 'short', day: 'numeric'}) : ''}${ev.notes ? ' · ' + esc(ev.notes.slice(0, 80)) : ''}</small></button>`;
+
+function showDay(s) {
+  shownDay = s; const evs = on(s);
+  $('dT').textContent = fmt(s, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
+  $('dList').innerHTML = evs.length ? evs.map(ev => agRow(s, ev)).join('') : '<p class="note">Nothing on this day.</p>';
+  if (!$('dDlg').open) $('dDlg').showModal();
+}
+$('month').addEventListener('click', e => { const b = e.target.closest('[data-d]'); if (b) showDay(b.dataset.d); });
+const openEv = e => { const b = e.target.closest('[data-id]'); if (!b) return; const ev = EVENTS.find(x => x.id === b.dataset.id); if (ev) { $('dDlg').close(); edit(ev); } };
+$('agenda').addEventListener('click', openEv);
+$('dList').addEventListener('click', openEv);
+$('dAdd').onclick = () => { $('dDlg').close(); edit({date: shownDay}); };
+$('bAdd').onclick = () => edit({date: TODAY});
+$('prev').onclick = () => { view = add(view + '-01', -1).slice(0, 7); draw(); };
+$('next').onclick = () => { view = add(view + '-01', 32).slice(0, 7); draw(); };
+$('today').onclick = () => { view = TODAY.slice(0, 7); draw(); };
+
+function edit(ev) {
+  cur = ev;
+  $('eTitle').value = ev.title || ''; $('eDate').value = ev.date || TODAY; $('eEnd').value = ev.end || '';
+  $('eTime').value = ev.time || ''; $('eEndT').value = ev.endTime || ''; $('eRep').value = ev.repeat || ''; $('eNotes').value = ev.notes || '';
+  $('eDel').classList.toggle('hide', !ev.id);
+  $('eDlg').showModal(); if (!ev.id) $('eTitle').focus();
+}
+$('eForm').onsubmit = async e => {
+  e.preventDefault();
+  const event = {...(cur.id ? {id: cur.id} : {}), title: $('eTitle').value, date: $('eDate').value, end: $('eEnd').value,
+    time: $('eTime').value, endTime: $('eEndT').value, repeat: $('eRep').value, notes: $('eNotes').value};
+  try {
+    await api('POST', 'event', {event, base: cur.updated});
+    $('eDlg').close(); toast('Saved.'); view = event.date.slice(0, 7); load();
+  } catch (err) {
+    if (err.status === 409) { toast('Someone else changed this event just now. Their version is shown; make your change again.', true); $('eDlg').close(); await load(); const ev = EVENTS.find(x => x.id === cur.id); if (ev) edit(ev); }
+    else toast(err.message, true);
+  }
+};
+$('eDel').onclick = async () => {
+  const note = cur.repeat ? 'Every time it repeats is deleted too. This can’t be undone.' : 'It’s gone for everyone. This can’t be undone.';
+  if (!await confirmBox(`Delete “${cur.title}”?`, note, 'Delete')) return;
+  try { await api('POST', 'event/delete', {id: cur.id}); $('eDlg').close(); toast('Deleted.'); load(); } catch (e) { toast(e.message, true); }
+};
+
+async function load() { const d = await BOARD.state(true); if (d) { EVENTS = d.events; draw(); } }
+draw();
+load().catch(e => { $('agenda').innerHTML = `<p class="empty">${esc(e.message)}</p>`; });
+poll(() => !$('eDlg').open, d => { EVENTS = d.events; draw(); });
+}
+</script>
+</body>
+</html>

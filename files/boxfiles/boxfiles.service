@@ -20,6 +20,9 @@ ProtectHome=yes
 # Eject unmounts USB sticks: mounts and unmounts must pass between the service and the system
 MountFlags=shared
 PrivateTmp=yes
+# the key that signs the office's access tokens (/var/lib/boxfiles/wopi.key)
+StateDirectory=boxfiles
+StateDirectoryMode=0700
 NoNewPrivileges=yes
 MemoryMax=200M
 

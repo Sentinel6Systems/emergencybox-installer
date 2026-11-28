@@ -1,0 +1,21 @@
+[Unit]
+Description=EmergencyBox shared notes, checklists and calendar
+After=local-fs.target network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/boxboard/boxboard.py
+Environment=BOXBOARD_PORT=8186
+# Inside My files (hidden), so the admin page's backup to USB includes it
+Environment=BOXBOARD_DIR={{MYFILES_DIR}}/.board
+Restart=always
+RestartSec=3
+# It only listens on 127.0.0.1 and only writes its own folder
+ProtectSystem=strict
+ReadWritePaths={{MYFILES_DIR}}/.board
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

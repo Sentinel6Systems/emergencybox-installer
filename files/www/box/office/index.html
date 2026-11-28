@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e110f">
+<title>Office · {{BOX_NAME}}</title>
+<link rel="stylesheet" href="../assets/box.css?v={{CSS_VERSION}}">
+<style>
+/* page-only parts; shared look comes from box.css */
+.msg{flex:1;display:grid;place-items:center;padding:24px;text-align:center}
+.msg p{max-width:46ch;margin:0 auto 16px}
+.saved{font-size:12.5px;color:var(--muted);white-space:nowrap}
+</style>
+</head>
+<body class="reader-body">
+<div class="bar"><div class="wrap" style="gap:8px">
+ <a class="icbtn" id="back" href="../files/index.html" aria-label="Save and go back to My files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></a>
+ <span class="rtitle" id="title">Opening…</span>
+ <span class="saved mono" id="saved"></span>
+</div></div>
+<div class="msg" id="msg"><p class="note"><span class="spin"></span>Opening the document… the first one after a restart takes up to a minute.</p></div>
+<iframe class="frame hide" id="frame" name="office" title="Document editor" allow="clipboard-read *; clipboard-write *; fullscreen"></iframe>
+<form id="go" method="post" target="office" hidden>
+ <input name="access_token" id="tok"><input name="access_token_ttl" id="ttl">
+</form>
+
+<script src="../assets/box.js"></script>
+<script>
+{
+const {$, esc, params, go, xml} = BOX;
+const s = params(), root = s.get('root') || 'my';
+let path = s.get('path') || '';
+const parentOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+const filesUrl = () => '../files/index.html?' + new URLSearchParams({...(root !== 'my' ? {root} : {}), ...(parentOf(path) ? {path: parentOf(path)} : {})});
+$('back').href = filesUrl();
+const fail = m => { $('frame').classList.add('hide'); $('msg').classList.remove('hide');
+  $('msg').innerHTML = `<div><p>${esc(m)}</p><a class="btn sig" href="${filesUrl()}">Back to My files</a></div>`; $('title').textContent = 'Office'; };
+
+(async () => {
+  let o;
+  try {
+    const r = await fetch('/api/files/office', {method: 'POST', cache: 'no-store', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({root, path})});
+    o = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(o.error || `The box answered ${r.status}.`);
+  } catch (e) { return fail(e.message); }
+  if (o.converted) {   // a Word or Excel file: from now on this page edits its ODF copy
+    path = o.path; const n = new URLSearchParams(s); n.set('path', path); go(n, true); $('back').href = filesUrl();
+    $('saved').textContent = 'SAVED AS .' + o.ext.toUpperCase();
+  }
+  $('title').textContent = o.name; document.title = `${o.name} · Office`;
+  // The editor's address for this kind of file, from Collabora's own list
+  let src;
+  try {
+    const d = await xml('/hosting/discovery');
+    const a = [...d.getElementsByTagName('action')].find(x => x.getAttribute('ext') === o.ext && x.getAttribute('name') === 'edit');
+    if (!a) throw new Error('no editor for .' + o.ext);
+    const u = new URL(a.getAttribute('urlsrc'));
+    src = location.origin + u.pathname + u.search.replace(/<[^>]*>/g, '');
+  } catch (e) { return fail('The office is not answering. Restart the box and try again.'); }
+  const sep = /[?&]$/.test(src) ? '' : (src.includes('?') ? '&' : '?');
+  $('go').action = src + sep + new URLSearchParams({WOPISrc: o.wopi, lang: navigator.language || 'en-US'});
+  $('tok').value = o.token; $('ttl').value = o.ttl;
+  $('go').submit();
+})();
+
+// Collabora talks to this page by postMessage
+const frame = $('frame');
+const post = (id, values) => frame.contentWindow.postMessage(JSON.stringify({MessageId: id, SendTime: Date.now(), Values: values || {}}), location.origin);
+let saveWait = null;
+addEventListener('message', e => {
+  if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+  let m; try { m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+  const v = m.Values || {};
+  if (m.MessageId === 'App_LoadingStatus') {
+    if (v.Status === 'Frame_Ready') post('Host_PostmessageReady');
+    if (v.Status === 'Document_Loaded' || v.Status === 'Frame_Ready') { $('msg').classList.add('hide'); frame.classList.remove('hide'); }
+    if (v.Status === 'Failed') fail('The office couldn’t open this file.');
+  } else if (m.MessageId === 'Action_Save_Resp' && saveWait) {
+    saveWait();
+  } else if (m.MessageId === 'UI_Close') {
+    location.href = filesUrl();
+  }
+});
+// Back: save first (only if something changed), then leave; never wait more than 8 seconds
+$('back').addEventListener('click', e => {
+  if (frame.classList.contains('hide')) return;
+  e.preventDefault();
+  $('saved').textContent = 'SAVING…';
+  const leave = () => { location.href = filesUrl(); };
+  saveWait = leave; setTimeout(leave, 8000);
+  post('Action_Save', {DontTerminateEdit: true, DontSaveIfUnmodified: true, Notify: true});
+});
+}
+</script>
+</body>
+</html>

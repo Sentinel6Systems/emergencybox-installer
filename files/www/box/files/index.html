@@ -74,6 +74,8 @@
   <button class="btn sig" id="bUp" type="button">＋ Upload files</button>
   <button class="btn" id="bDir" type="button">New folder</button>
   <button class="btn" id="bNote" type="button">New note</button>
+  <button class="btn hide" id="bDoc" type="button">New document</button>
+  <button class="btn hide" id="bSheet" type="button">New spreadsheet</button>
   <span class="sp"></span>
   <button class="btn hide" id="bEject" type="button">⏏ Eject drive</button>
  </div>
@@ -135,6 +137,7 @@
 const {$, esc, params, go} = BOX;
 const API = '/api/files';
 const TEXT = /\.(txt|md|csv|tsv|json|log|ini|conf|cfg|ya?ml|xml|html?|css|js|py|sh|gpx|kml|geojson|vcf|ics|srt)$/i;
+const OFFICE = /\.(odt|ods|docx?|rtf|xlsx?)$/i;   // open in the office (Word and Excel files as an ODF copy)
 const VIEW = /\.(jpe?g|png|gif|webp|bmp|pdf|mp3|m4a|ogg|wav|mp4|webm|txt|md|csv|json)$/i;   // no html/svg: those always download
 const IC = {
  my:'<path d="M3 7h6l2 2h10v10H3z"/><path d="M3 7V5h6l2 2"/>',
@@ -153,7 +156,7 @@ const join = (a, b) => a ? a + '/' + b : b;
 const parentOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
 const q = o => new URLSearchParams(o).toString();
 
-let ROOTS = [], root = 'my', path = '', ITEMS = [], known = null;
+let ROOTS = [], root = 'my', path = '', ITEMS = [], known = null, office = false;
 
 async function api(method, act, body, query) {
   const r = await fetch(`${API}/${act}${query ? '?' + q(query) : ''}`, {
@@ -186,7 +189,8 @@ function drawDrives() {
   const cur = ROOTS.find(r => r.id === root);
   $('bEject').classList.toggle('hide', !(cur && cur.kind === 'usb'));
   const ro = !cur || cur.readonly || cur.missing;
-  ['bUp', 'bDir', 'bNote'].forEach(id => $(id).disabled = ro);
+  ['bUp', 'bDir', 'bNote', 'bDoc', 'bSheet'].forEach(id => $(id).disabled = ro);
+  ['bDoc', 'bSheet'].forEach(id => $(id).classList.toggle('hide', !office));
   $('hint').textContent = cur && cur.kind === 'usb'
     ? 'Press Eject before you pull the drive out, so nothing is lost.'
     : cur && cur.kind === 'library'
@@ -197,7 +201,7 @@ function drawDrives() {
 async function loadRoots(first) {
   const d = await api('GET', 'roots');
   const before = new Set(ROOTS.map(r => r.id));
-  ROOTS = d.roots;
+  ROOTS = d.roots; office = !!d.office;
   if (known && !first) {
     const added = ROOTS.filter(r => r.kind === 'usb' && !before.has(r.id));
     if (added.length) toast(`USB drive "${added[0].name}" connected.`);
@@ -250,6 +254,7 @@ $('list').addEventListener('click', e => {
   const x = ITEMS[+b.dataset.i];
   if (e.target.closest('[data-m]')) x.dir ? folderMenu(x) : fileMenu(x);
   else if (x.dir) open(root, join(path, x.name));
+  else if (office && OFFICE.test(x.name)) location.href = '../office/index.html?' + q({...(root !== 'my' ? {root} : {}), path: join(path, x.name)});
   else if (VIEW.test(x.name)) window.open(getUrl(join(path, x.name)), '_blank', 'noopener');
   else fileMenu(x);                                // nothing the browser can show: the options have Download
 });
@@ -373,6 +378,16 @@ $('bNote').onclick = async () => {
   if (ITEMS.some(i => i.name.toLowerCase() === n.toLowerCase())) { toast('Something with that name is already here.', true); return; }
   edit(join(path, n), n, true);
 };
+// New document / spreadsheet: an empty ODF file, opened in the office straight away
+const newDoc = async kind => {
+  let n = await ask(kind === 'document' ? 'New document' : 'New spreadsheet', 'Name', kind === 'document' ? 'Document.odt' : 'Spreadsheet.ods', 'Create'); if (!n) return;
+  try {
+    const d = await api('POST', 'newdoc', {root, path, name: n, kind});
+    location.href = '../office/index.html?' + q({...(root !== 'my' ? {root} : {}), path: d.path});
+  } catch (e) { toast(e.message, true); }
+};
+$('bDoc').onclick = () => newDoc('document');
+$('bSheet').onclick = () => newDoc('spreadsheet');
 $('bEject').onclick = async () => {
   const cur = ROOTS.find(r => r.id === root); if (!cur) return;
   if (UPQ.length || uploading) { toast('Wait for the uploads to finish first.', true); return; }

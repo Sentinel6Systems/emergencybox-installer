@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e110f">
+<title>Notes · {{BOX_NAME}}</title>
+<link rel="stylesheet" href="../assets/box.css?v={{CSS_VERSION}}">
+<link rel="stylesheet" href="../assets/board.css?v={{CSS_VERSION}}">
+</head>
+<body>
+<div class="bar"><div class="wrap">
+ <a class="mark" href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><path d="M12 7v10M7 12h10"/></svg>EMERGENCYBOX</a>
+ <span class="crumb mono">/ NOTES</span>
+ <div class="acts"><a class="pwr" href="../index.html">‹ <span>Home</span></a></div>
+</div></div>
+
+<main class="wrap">
+ <section class="page-head">
+  <h1>Notes</h1>
+  <p class="lede">Shared notes and checklists for everyone on the box’s Wi-Fi: plans, supplies, phone numbers, who does what.</p>
+ </section>
+ <div class="tools">
+  <button class="btn sig" id="bNote" type="button">＋ New note</button>
+  <button class="btn sig" id="bList" type="button">＋ New checklist</button>
+ </div>
+ <div class="notes" id="notes"><p class="note"><span class="spin"></span>Loading…</p></div>
+ <div style="height:40px"></div>
+</main>
+
+<dialog id="nDlg" class="wide" aria-label="Note">
+ <form class="dlg" id="nForm" method="dialog">
+  <input type="text" id="nTitle" class="title-in" maxlength="200" placeholder="Title" autocomplete="off">
+  <textarea id="nText" maxlength="20000" placeholder="Write here…" spellcheck="true"></textarea>
+  <div id="nList">
+   <div class="items" id="nItems"></div>
+   <div class="additem"><input type="text" id="nAdd" maxlength="500" placeholder="Add an item, then Enter" autocomplete="off"><button class="btn" type="button" id="nAddB">Add</button></div>
+  </div>
+  <div class="chips" id="nColors" role="radiogroup" aria-label="Colour"></div>
+  <label class="check"><input type="checkbox" id="nPin"> Keep at the top</label>
+  <div class="row">
+   <button class="btn warn-t" type="button" id="nDel">Delete</button>
+   <button class="btn" type="button" id="nClear">Remove ticked</button>
+   <span class="sp"></span>
+   <button class="btn" type="button" data-close>Cancel</button><button class="btn sig" type="submit" id="nSave">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="cfDlg" aria-label="Confirm">
+ <div class="dlg">
+  <h3 id="cfT"></h3>
+  <p id="cfN"></p>
+  <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn warn" id="cfOk" type="button">OK</button></div>
+ </div>
+</dialog>
+
+<script src="../assets/box.js"></script>
+<script src="../assets/board.js"></script>
+<script>
+{
+const {$, esc} = BOX;
+const {api, toast, confirmBox, COLORS, poll} = BOARD;
+let NOTES = [], cur = null, items = [];
+
+const preview = n => n.kind === 'list'
+  ? `<ul class="ticks">${n.items.slice(0, 12).map((x, i) => `<li><label><input type="checkbox" data-tick="${i}"${x.done ? ' checked' : ''}><span>${esc(x.t)}</span></label></li>`).join('')}</ul>
+     ${n.items.length > 12 ? `<small>+ ${n.items.length - 12} more</small>` : ''}`
+  : `<p class="txt">${esc(n.text.length > 600 ? n.text.slice(0, 600) + '…' : n.text)}</p>`;
+const count = n => { const d = n.items.filter(x => x.done).length; return n.kind === 'list' && n.items.length ? `<span class="mono">${d}/${n.items.length}</span>` : ''; };
+function draw() {
+  const list = [...NOTES].sort((a, b) => (b.pinned - a.pinned) || (b.updated - a.updated));
+  $('notes').innerHTML = list.length ? list.map(n => `
+   <article class="nc${n.color ? ' c-' + n.color : ''}" data-id="${n.id}" tabindex="0">
+    <header>${n.pinned ? '<span class="pin" title="Kept at the top">●</span>' : ''}<h3>${esc(n.title) || '<span class="muted">Untitled</span>'}</h3>${count(n)}</header>
+    ${preview(n)}
+    <footer class="mono">${new Date(n.updated * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}</footer>
+   </article>`).join('') : '<p class="empty">No notes yet. Make the first one: a supply list, important numbers, a plan.</p>';
+}
+
+// tap a card to edit it; tick boxes on a checklist card work right there
+$('notes').addEventListener('click', e => {
+  const c = e.target.closest('.nc'); if (!c) return;
+  const n = NOTES.find(x => x.id === c.dataset.id); if (!n) return;
+  const t = e.target.closest('[data-tick]');
+  if (t) { tick(n, +t.dataset.tick, t.checked); return; }
+  if (e.target.closest('label')) return;
+  edit(n);
+});
+$('notes').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('nc')) edit(NOTES.find(x => x.id === e.target.dataset.id)); });
+async function tick(n, i, done) {
+  const its = n.items.map((x, k) => k === i ? {...x, done} : x);
+  try { const d = await api('POST', 'note', {note: {...n, items: its}, base: n.updated}); Object.assign(n, d.note); BOARD.rev = d.rev; draw(); }
+  catch (e) { toast(e.message, true); load(); }
+}
+
+/* ---------- editor ---------- */
+$('nColors').innerHTML = COLORS.map(([k, label]) => `<button type="button" class="chip sw${k ? ' c-' + k : ''}" data-c="${k}" role="radio" aria-label="${label}" title="${label}"></button>`).join('');
+let color = '';
+const setColor = c => { color = c; $('nColors').querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-checked', b.dataset.c === c)); };
+$('nColors').onclick = e => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
+const drawItems = () => {
+  $('nItems').innerHTML = items.map((x, i) => `<div class="it"><input type="checkbox" data-i="${i}"${x.done ? ' checked' : ''} aria-label="Done">
+    <input type="text" data-t="${i}" value="${esc(x.t)}" maxlength="500"><button type="button" class="x" data-x="${i}" aria-label="Remove">×</button></div>`).join('');
+  $('nClear').classList.toggle('hide', !(cur.kind === 'list' && items.some(x => x.done)));
+};
+$('nItems').addEventListener('input', e => { const i = e.target.dataset.t; if (i !== undefined) items[+i].t = e.target.value; });
+$('nItems').addEventListener('change', e => { const i = e.target.dataset.i; if (i !== undefined) { items[+i].done = e.target.checked; drawItems(); } });
+$('nItems').addEventListener('click', e => { const b = e.target.closest('[data-x]'); if (b) { items.splice(+b.dataset.x, 1); drawItems(); } });
+const addItem = () => { const v = $('nAdd').value.trim(); if (!v) return; items.push({t: v, done: false}); $('nAdd').value = ''; drawItems(); $('nAdd').focus(); };
+$('nAdd').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
+$('nAddB').onclick = addItem;
+$('nClear').onclick = () => { items = items.filter(x => !x.done); drawItems(); };
+
+function edit(n) {
+  cur = n; items = (n.items || []).map(x => ({...x}));
+  $('nTitle').value = n.title || ''; $('nText').value = n.text || ''; $('nPin').checked = !!n.pinned; setColor(n.color || '');
+  $('nText').classList.toggle('hide', n.kind === 'list'); $('nList').classList.toggle('hide', n.kind !== 'list');
+  $('nDel').classList.toggle('hide', !n.id);
+  drawItems(); $('nDlg').showModal();
+  (n.id ? null : n.kind === 'list' ? $('nAdd') : $('nTitle'))?.focus();
+}
+$('bNote').onclick = () => edit({kind: 'note'});
+$('bList').onclick = () => edit({kind: 'list'});
+$('nForm').onsubmit = async e => {
+  e.preventDefault();
+  if ($('nAdd').value.trim()) addItem();         // an item typed but not added yet still counts
+  const note = {...(cur.id ? {id: cur.id} : {}), kind: cur.kind, title: $('nTitle').value, text: $('nText').value,
+    items: items.filter(x => x.t.trim()), color, pinned: $('nPin').checked};
+  try {
+    await api('POST', 'note', {note, base: cur.updated});
+    $('nDlg').close(); toast('Saved.'); load();
+  } catch (err) {
+    if (err.status === 409) { toast('Someone else changed this note just now. Their version is shown; make your change again.', true); $('nDlg').close(); await load(); const n = NOTES.find(x => x.id === cur.id); if (n) edit(n); }
+    else toast(err.message, true);
+  }
+};
+$('nDel').onclick = async () => {
+  if (!await confirmBox(`Delete “${cur.title || 'this note'}”?`, 'It’s gone for everyone. This can’t be undone.', 'Delete')) return;
+  try { await api('POST', 'note/delete', {id: cur.id}); $('nDlg').close(); toast('Deleted.'); load(); } catch (e) { toast(e.message, true); }
+};
+
+async function load() { const d = await BOARD.state(true); if (d) { NOTES = d.notes; draw(); } }
+load().catch(e => { $('notes').innerHTML = `<p class="empty">${esc(e.message)}</p>`; });
+poll(() => !document.querySelector('dialog[open]'), d => { NOTES = d.notes; draw(); });
+}
+</script>
+</body>
+</html>

@@ -10,17 +10,30 @@ uploads can never fill the disk the box runs from.
 
 Python standard library only. Listens on 127.0.0.1; nginx proxies /api/files/.
 Large downloads are handed back to nginx with X-Accel-Redirect.
+
+Office (when Collabora Online runs on 127.0.0.1:9980): /wopi/files/<id> is the WOPI host
+Collabora reads and saves documents through. nginx never serves /wopi/; every call needs the
+access token /api/files/office handed out for that one file.
 """
+import base64
+import datetime
+import hashlib
+import hmac
+import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = os.environ.get("BOXFILES_HOST", "127.0.0.1")
@@ -59,6 +72,19 @@ _copy_lock = threading.Lock()
 _my_size = {"t": 0.0, "v": 0}
 _my_size_lock = threading.Lock()
 MY_SIZE_TTL = 60
+
+# Office: Collabora Online, and the key that signs its access tokens (kept, so a document open
+# while boxfiles restarts can still be saved)
+COOL = os.environ.get("BOXFILES_COOL", "http://127.0.0.1:9980")
+STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/boxfiles")
+WOPI_BASE = "http://%s:%d/wopi/files/" % (HOST, PORT)
+TOKEN_HOURS = 12
+MAX_OFFICE = 100 * 1024 * 1024
+ODF = {"odt": "application/vnd.oasis.opendocument.text",
+       "ods": "application/vnd.oasis.opendocument.spreadsheet"}
+KIND_EXT = {"document": "odt", "spreadsheet": "ods"}
+CONVERT = {"doc": "odt", "docx": "odt", "rtf": "odt", "xls": "ods", "xlsx": "ods"}   # open as an ODF copy
+_cool = {"t": 0.0, "v": False}
 
 
 class ApiError(Exception):
@@ -506,6 +532,227 @@ def _silent_remove(p):
         pass
 
 
+def _write_atomic(p, data):
+    """Replace p with data through a temporary file beside it (a cut-off save leaves the old file)."""
+    fd, tmp = tempfile.mkstemp(prefix=".upload-", dir=os.path.dirname(p))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        _readable(tmp)
+        os.replace(tmp, p)
+    except BaseException:
+        _silent_remove(tmp)
+        raise
+
+
+# ---------- office (Collabora Online through WOPI) ----------
+
+def office_ready():
+    """Collabora answers (checked at most every 20 s): My files offers documents only then."""
+    now = time.monotonic()
+    if now - _cool["t"] > 20:
+        try:
+            with urllib.request.urlopen(COOL + "/hosting/capabilities", timeout=2) as r:
+                ok = r.status == 200
+        except (OSError, ValueError):
+            ok = False
+        _cool.update(t=now, v=ok)
+    return _cool["v"]
+
+
+def new_odf(kind):
+    """The bytes of an empty ODF document ("document" or "spreadsheet")."""
+    ext = KIND_EXT[kind]
+    if ext == "odt":
+        body = '<office:text><text:p/></office:text>'
+    else:
+        body = ('<office:spreadsheet><table:table table:name="Sheet1"><table:table-column/>'
+                '<table:table-row><table:table-cell/></table:table-row></table:table></office:spreadsheet>')
+    content = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content '
+               'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+               'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+               'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3">'
+               '<office:body>%s</office:body></office:document-content>\n' % body)
+    manifest = ('<?xml version="1.0" encoding="UTF-8"?>\n<manifest:manifest '
+                'xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+                '<manifest:file-entry manifest:full-path="/" manifest:media-type="%s"/>'
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+                '</manifest:manifest>\n' % ODF[ext])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), ODF[ext])               # first and not compressed (ODF rule)
+        z.writestr("META-INF/manifest.xml", manifest, zipfile.ZIP_DEFLATED)
+        z.writestr("content.xml", content, zipfile.ZIP_DEFLATED)
+    return buf.getvalue()
+
+
+def op_newdoc(root_id, rel, name, kind):
+    if kind not in KIND_EXT:
+        raise ApiError(400, "Pick a document or a spreadsheet.")
+    name = check_name(name)
+    ext = KIND_EXT[kind]
+    if not name.lower().endswith("." + ext):
+        name = check_name(name + "." + ext)
+    base, d = resolve(root_id, rel)
+    if not os.path.isdir(d):
+        raise ApiError(400, "Not a folder.")
+    lib_guard(root_id, base, d, file=True)
+    p = os.path.join(d, name)
+    if os.path.lexists(p):
+        raise ApiError(409, "Something with that name is already here.")
+    data = new_odf(kind)
+    _need_space(d, len(data))
+    _write_atomic(p, data)
+    return {"ok": True, "name": name, "path": rel_of(base, p)}
+
+
+def _b64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _unb64(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+_key = None
+
+
+def _token_key():
+    global _key
+    if _key is None:
+        p = os.path.join(STATE_DIR, "wopi.key")
+        try:
+            with open(p, "rb") as f:
+                _key = f.read()
+        except OSError:
+            _key = b""
+        if len(_key) < 32:
+            _key = secrets.token_bytes(32)
+            os.makedirs(STATE_DIR, exist_ok=True)
+            fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(_key)
+            os.replace(p + ".tmp", p)
+    return _key
+
+
+def make_token(file_id, origin):
+    exp = int(time.time()) + TOKEN_HOURS * 3600
+    body = _b64(json.dumps({"f": file_id, "e": exp, "o": origin}).encode())
+    sig = _b64(hmac.new(_token_key(), body.encode(), hashlib.sha256).digest())
+    return body + "." + sig, exp * 1000
+
+
+def check_token(file_id, token):
+    body, _, sig = (token or "").partition(".")
+    good = _b64(hmac.new(_token_key(), body.encode(), hashlib.sha256).digest())
+    if not body or not hmac.compare_digest(sig, good):
+        raise ApiError(401, "Bad access token.")
+    t = json.loads(_unb64(body))
+    if t.get("f") != file_id or t.get("e", 0) < time.time():
+        raise ApiError(401, "Access token expired or for another file.")
+    return t
+
+
+def _file_of(file_id):
+    """WOPI file id -> (root, base, absolute path) of an office document."""
+    try:
+        f = json.loads(_unb64(file_id))
+        root_id, rel = f["r"], f["p"]
+    except (ValueError, KeyError, TypeError):
+        raise ApiError(404, "No such file.")
+    base, p = resolve(root_id, rel)
+    if not os.path.isfile(p):
+        raise ApiError(404, "No such file.")
+    return root_id, base, p
+
+
+def _modified(p):
+    return datetime.datetime.fromtimestamp(os.stat(p).st_mtime, datetime.timezone.utc).isoformat()
+
+
+def _convert(data, fmt, name):
+    """A Word or Excel file -> ODF bytes, by Collabora's converter."""
+    edge = "----boxfiles" + secrets.token_hex(12)
+    head = ('--%s\r\nContent-Disposition: form-data; name="data"; filename="%s"\r\n'
+            'Content-Type: application/octet-stream\r\n\r\n' % (edge, urllib.parse.quote(name))).encode()
+    body = head + data + ("\r\n--%s--\r\n" % edge).encode()
+    req = urllib.request.Request(COOL + "/cool/convert-to/" + fmt, data=body, method="POST",
+                                 headers={"Content-Type": "multipart/form-data; boundary=" + edge})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            out = r.read()
+    except urllib.error.HTTPError as e:
+        raise ApiError(502, "The office couldn't read this file (%d). It may be damaged or password-protected." % e.code)
+    except OSError:
+        raise ApiError(503, "The office is not running. Restart the box and try again.")
+    if not out.startswith(b"PK"):
+        raise ApiError(502, "The office couldn't read this file. It may be damaged or password-protected.")
+    return out
+
+
+def op_office(root_id, rel, origin):
+    """Open a document in the office: a Word or Excel file first becomes an ODF copy beside it.
+    Returns what the office page hands to Collabora."""
+    if not office_ready():
+        raise ApiError(503, "The office is not running. Restart the box and try again.")
+    base, p = resolve(root_id, rel)
+    if not os.path.isfile(p):
+        raise ApiError(400, "Not a file.")
+    ext = os.path.splitext(p)[1].lower().lstrip(".")
+    converted = False
+    if ext in CONVERT:
+        if os.path.getsize(p) > MAX_OFFICE:
+            raise ApiError(413, "Too big to open in the office (limit 100 MB).")
+        root = next((r for r in roots() if r["id"] == root_id), {})
+        if root.get("readonly"):
+            raise ApiError(403, "This drive is read-only: copy the file to My files first, then open it.")
+        with open(p, "rb") as f:
+            data = _convert(f.read(), CONVERT[ext], os.path.basename(p))
+        d = os.path.dirname(p)
+        lib_guard(root_id, base, d, file=True)
+        _need_space(d, len(data))
+        _fat_limit(d, len(data))
+        target = unique_path(d, os.path.splitext(os.path.basename(p))[0] + "." + CONVERT[ext])
+        _write_atomic(target, data)
+        _sync()
+        p, ext, converted = target, CONVERT[ext], True
+    if ext not in ODF:
+        raise ApiError(415, "The office opens documents (.odt, .doc, .docx, .rtf) and spreadsheets (.ods, .xls, .xlsx).")
+    r = rel_of(base, p)
+    file_id = _b64(json.dumps({"r": root_id, "p": r}, separators=(",", ":")).encode())
+    token, ttl = make_token(file_id, origin)
+    return {"ok": True, "root": root_id, "path": r, "name": os.path.basename(p), "ext": ext,
+            "converted": converted, "wopi": WOPI_BASE + file_id, "token": token, "ttl": ttl}
+
+
+def wopi_info(file_id, tok):
+    root_id, base, p = _file_of(file_id)
+    st = os.stat(p)
+    ro = next((r.get("readonly") for r in roots() if r["id"] == root_id), True)
+    return {"BaseFileName": os.path.basename(p), "Size": st.st_size, "Version": str(st.st_mtime_ns),
+            "LastModifiedTime": _modified(p), "OwnerId": "box", "UserId": "box",
+            "UserFriendlyName": "Family", "UserCanWrite": not ro, "PostMessageOrigin": tok.get("o", ""),
+            "UserCanNotWriteRelative": True, "SupportsUpdate": True, "SupportsLocks": False,
+            "SupportsRename": False, "UserCanRename": False, "DisableExport": False}
+
+
+def wopi_put(file_id, data, stamp):
+    """Save from the office. stamp: the LastModifiedTime the editor loaded; another change since
+    then answers 409 so the editor asks whether to overwrite it."""
+    _, _, p = _file_of(file_id)
+    if stamp and stamp != _modified(p):
+        return 409, {"COOLStatusCode": 1010}
+    d = os.path.dirname(p)
+    _need_space(d, len(data) - os.path.getsize(p))
+    _fat_limit(d, len(data))
+    _write_atomic(p, data)
+    _sync()
+    return 200, {"LastModifiedTime": _modified(p)}
+
+
 # ---------- HTTP ----------
 
 class Handler(BaseHTTPRequestHandler):
@@ -586,9 +833,12 @@ class Handler(BaseHTTPRequestHandler):
         path, q = self._q()
 
         def go():
-            if path.endswith("/roots"):
+            if path.startswith("/wopi/files/"):
                 self._body_done = True
-                self._json(200, {"roots": roots()})
+                self._wopi_get(path, q)
+            elif path.endswith("/roots"):
+                self._body_done = True
+                self._json(200, {"roots": roots(), "office": office_ready()})
             elif path.endswith("/list"):
                 self._body_done = True
                 self._json(200, op_list(q.get("root"), q.get("path", "")))
@@ -612,9 +862,11 @@ class Handler(BaseHTTPRequestHandler):
         self._run(go)
 
     def do_POST(self):
-        path, _ = self._q()
+        path, q = self._q()
 
         def go():
+            if path.startswith("/wopi/files/"):
+                return self._wopi_post(path, q)
             b = self._body_json()
             self._body_done = True
             act = path.rstrip("/").rsplit("/", 1)[-1]
@@ -631,10 +883,49 @@ class Handler(BaseHTTPRequestHandler):
                             bool(b.get("move")))
             elif act == "eject":
                 r = op_eject(b.get("root"))
+            elif act == "newdoc":
+                r = op_newdoc(b.get("root"), b.get("path", ""), b.get("name"), b.get("kind"))
+            elif act == "office":
+                # the page's own address: the only one the editor may send messages to
+                r = op_office(b.get("root"), b.get("path", ""), "http://" + (self.headers.get("Host") or "localhost"))
             else:
                 raise ApiError(404, "No such action.")
             self._json(200, r)
         self._run(go)
+
+    # WOPI: Collabora's calls, straight to 127.0.0.1:8182 (nginx never serves /wopi/)
+    def _wopi_get(self, path, q):
+        file_id, _, rest = path[len("/wopi/files/"):].partition("/")
+        tok = check_token(file_id, q.get("access_token"))
+        if rest == "":
+            self._json(200, wopi_info(file_id, tok))
+        elif rest == "contents":
+            _, _, p = _file_of(file_id)
+            size = os.path.getsize(p)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            with open(p, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, CHUNK)
+        else:
+            raise ApiError(404, "No such action.")
+
+    def _wopi_post(self, path, q):
+        file_id, _, rest = path[len("/wopi/files/"):].partition("/")
+        check_token(file_id, q.get("access_token"))
+        over = (self.headers.get("X-WOPI-Override") or "").upper()
+        if rest != "contents" or over not in ("", "PUT"):
+            raise ApiError(501, "Not supported.")              # locks, renames, Save As: switched off in CheckFileInfo
+        n = int(self.headers.get("Content-Length") or -1)
+        if n < 0 or n > MAX_OFFICE:
+            raise ApiError(413, "Too big to save (limit 100 MB).")
+        data = self.rfile.read(n)
+        self._body_done = True
+        if len(data) != n:
+            raise ApiError(400, "The save was interrupted.")
+        status, body = wopi_put(file_id, data, self.headers.get("X-COOL-WOPI-Timestamp") or self.headers.get("X-LOOL-WOPI-Timestamp"))
+        self._json(status, body)
 
     def _download(self, root_id, rel, attach):
         base, p = resolve(root_id, rel)
@@ -728,4 +1019,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--new-odf"]:                 # the installer's check: boxfiles.py --new-odf document FILE
+        with open(sys.argv[3], "wb") as f:
+            f.write(new_odf(sys.argv[2]))
+    else:
+        main()

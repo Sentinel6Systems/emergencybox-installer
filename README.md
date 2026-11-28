@@ -1,8 +1,9 @@
 # EmergencyBox
 
 An offline information box for a family: a Wi-Fi hotspot with a library (Wikipedia and more),
-books, movies, maps, games, printing and file storage, all reachable from any phone or laptop
-that joins its Wi-Fi. No internet needed once it's installed.
+books, movies, maps, games, printing, file storage, an office suite for documents and
+spreadsheets, and shared notes and a calendar, all reachable from any phone or laptop that joins
+its Wi-Fi. No internet needed once it's installed.
 
 ## What you need
 
@@ -101,13 +102,27 @@ again by itself when wall power returns.
 
 `sudo ./install.sh --list` shows them. One part at a time: `sudo ./install.sh library`.
 
+## Office, notes and calendar
+
+- **Office** (`office` part): documents and spreadsheets in the browser, with Collabora Online
+  (CODE edition, from collaboraoffice.com). Tap a document in My files to open it, or use New
+  document / New spreadsheet there. It saves in ODF (`.odt`, `.ods`). A Word or Excel file
+  (`.doc`, `.docx`, `.rtf`, `.xls`, `.xlsx`) opens as an ODF copy next to it; the original stays
+  as it was. It needs 2 GB of memory or more and about 2 GB of disk; one open document takes
+  200-400 MB on a Pi. The CODE edition allows up to 10 documents open at once.
+- **Notes and Calendar** (`notes` part): one shared board for everyone on the box's Wi-Fi, no
+  sign-in. Notes, checklists (tick items right on the card) and a month calendar with repeating
+  events. It is kept in My files (hidden folder `.board`), so the admin page's backup to USB
+  includes it.
+
 ## Ports
 
 | Port | Service |
 |---|---|
 | 80 | nginx (every page) |
 | 631 | Printing (CUPS) |
-| 8083, 8096, 8181-8185 | Calibre-Web, Jellyfin, box services (127.0.0.1 only) |
+| 8083, 8096, 8181-8186 | Calibre-Web, Jellyfin, box services (127.0.0.1 only) |
+| 9980 | Office (Collabora Online, 127.0.0.1 only) |
 | 8080, 8091-8093, 17777 | fieldmap-server (127.0.0.1 only) |
 
 ## License
