@@ -1,0 +1,36 @@
+/* The box's look inside the office editor (Collabora Online). The office page adds this sheet to
+   the editor's own page (same address, so it may). Collabora picks light or dark itself (the
+   device's setting, or its View menu) and marks dark with data-theme="dark"; both get the box's
+   colours. html:root outranks Collabora's own :root and [data-theme='dark'] rules.
+   Colours are box.css's: bg, panel, panel2, ink, muted, line, sig, warn. The page itself stays paper. */
+html:root{
+ --color-main-background:#f8f7f2;--color-background-lighter:#f8f7f2;--color-background-dark:#e3e2d9;
+ --color-background-darker:#cfcdc2;--color-background-hover:#e3e2d9;--color-background-tabs-group:#e3e2d9;
+ --color-backstage-background:#f8f7f2;--color-backstage-background-dark:#ecebe4;--color-backstage-hover:#e3e2d9;
+ --color-canvas:#ecebe4;
+ --color-main-text:#1a1e1a;--color-text-dark:#1a1e1a;--color-text-darker:#000;--color-text-light:#5d645b;--color-text-placeholder:#5d645b;
+ --color-border:#cfcdc2;--color-border-dark:#a9a79b;--color-border-darker:#8f8d82;--color-border-lighter:#e3e2d9;
+ --color-border-input:#8a9087;--color-border-input-dark:#5d645b;--color-toolbar-border:#cfcdc2;
+ --color-btn-border:#cfcdc2;--color-btn-border-dis:#e3e2d9;
+ --color-primary:#4f6b1f;--color-primary-dark:#3e5518;--color-primary-darker:#2f4012;--color-primary-lighter:#c5d3a3;
+ --color-primary-text:#fff;--color-btn-primary-hover-bg:#e4ead6;--color-overlay:#4f6b1f14;
+ --color-error:#9a2a1c;--color-btn-danger-bg:#9a2a1c;--color-btn-danger-outline:#9a2a1c;
+ --color-scrollbar-thumb:#8a9087;--color-scrollbar-railway:#e3e2d9;
+ --color-calc-header:#e3e2d9;--color-calc-header-selected:#cfcdc2;--color-calc-header-hover:#f8f7f2;--color-border-calc-header:#cfcdc2;
+ --border-radius:0;--border-radius-s:0;--border-radius-large:0;
+}
+html:root[data-theme='dark']{
+ --color-main-background:#151a16;--color-background-lighter:#151a16;--color-background-dark:#1b211c;
+ --color-background-darker:#283028;--color-background-hover:#1b211c;--color-background-tabs-group:#1b211c;
+ --color-backstage-background:#151a16;--color-backstage-background-dark:#0e110f;--color-backstage-hover:#1b211c;
+ --color-canvas:#0e110f;
+ --color-main-text:#e4e6df;--color-text-dark:#e4e6df;--color-text-darker:#fff;--color-text-light:#8e978c;--color-text-placeholder:#8e978c;
+ --color-border:#283028;--color-border-dark:#3a443a;--color-border-darker:#4c574b;--color-border-lighter:#1b211c;
+ --color-border-input:#4c574b;--color-border-input-dark:#8e978c;--color-toolbar-border:#283028;
+ --color-btn-border:#283028;--color-btn-border-dis:#1b211c;
+ --color-primary:#a9c06a;--color-primary-dark:#bcd081;--color-primary-darker:#cfdf9e;--color-primary-lighter:#3b4a24;
+ --color-primary-text:#0e110f;--color-btn-primary-hover-bg:#232c1d;--color-overlay:#a9c06a14;
+ --color-error:#e0705c;--color-btn-danger-bg:#e0705c;--color-btn-danger-outline:#e0705c;
+ --color-scrollbar-thumb:#4c574b;--color-scrollbar-railway:#1b211c;
+ --color-calc-header:#1b211c;--color-calc-header-selected:#283028;--color-calc-header-hover:#151a16;--color-border-calc-header:#283028;
+}

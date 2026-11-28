@@ -62,10 +62,26 @@ const fail = m => { $('frame').classList.add('hide'); $('msg').classList.remove(
   $('go').action = src + sep + new URLSearchParams({WOPISrc: o.wopi, lang: navigator.language || 'en-US'});
   $('tok').value = o.token; $('ttl').value = o.ttl;
   $('go').submit();
+  // the box's colours in the editor: add them as soon as its page has a <head>, before it draws
+  const t0 = Date.now(), wait = setInterval(() => { if (theme() || Date.now() - t0 > 60000) clearInterval(wait); }, 50);
 })();
 
 // Collabora talks to this page by postMessage
 const frame = $('frame');
+// The editor comes from the box's own address, so this page may add a stylesheet to it
+const THEME = '../assets/office-theme.css?v={{CSS_VERSION}}';
+function theme() {
+  try {
+    const d = frame.contentDocument;
+    if (!d || !d.head || !d.location.pathname.startsWith('/browser/')) return false;
+    if (!d.getElementById('box-theme')) {
+      const l = d.createElement('link'); l.id = 'box-theme'; l.rel = 'stylesheet'; l.href = new URL(THEME, location.href).href;
+      d.head.appendChild(l);
+    }
+    return true;
+  } catch { return false; }
+}
+frame.addEventListener('load', theme);
 const post = (id, values) => frame.contentWindow.postMessage(JSON.stringify({MessageId: id, SendTime: Date.now(), Values: values || {}}), location.origin);
 let saveWait = null;
 addEventListener('message', e => {
