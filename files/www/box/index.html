@@ -263,12 +263,14 @@ const cell = (id, val, pct, lvl, sub) => {
   if (sub != null && c.querySelector('em')) c.querySelector('em').textContent = sub;
 };
 const mins = s => s == null ? '' : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`;
-// PiSugar battery: a banner above everything while the box runs on battery
+// PiSugar battery: a banner above everything while the box runs on battery. A PiSugar 3 gives the
+// charge and shuts down at a charge level; an S Plus has no gauge and shuts down after a time.
 const battery = pw => {
   const b = $('batt'), on = pw.source === 'battery';
   b.classList.toggle('hide', !on);
-  if (on) b.innerHTML = `<b class="mono">ON BATTERY · ${mins(pw.on_battery_seconds).toUpperCase()}</b> Plug the box into wall power.`
-    + (pw.shutdown_in_seconds != null ? ` It turns itself off in <b>${mins(pw.shutdown_in_seconds)}</b> to keep its data safe.` : '');
+  if (on) b.innerHTML = `<b class="mono">ON BATTERY · ${pw.battery_pct != null ? pw.battery_pct + ' %' : mins(pw.on_battery_seconds).toUpperCase()}</b> Plug the box into wall power.`
+    + (pw.shutdown_in_seconds != null ? ` It turns itself off in <b>${mins(pw.shutdown_in_seconds)}</b> to keep its data safe.`
+      : pw.shutdown_at_pct != null ? ` It turns itself off at <b>${pw.shutdown_at_pct} %</b> to keep its data safe.` : '');
 };
 const lvlPct = (p, w, h) => p >= h ? 'hot' : p >= w ? 'warm' : 'ok';
 const render = d => {
@@ -288,14 +290,15 @@ const render = d => {
   $('upM').textContent = up + ' · ';   // phones hide the top bar's status, so uptime shows here
   cell('sCli', d.clients == null ? '–' : String(d.clients), null, null);
   const pw = d.power || {}, wall = pw.source === 'external';
+  const onWall = 'on wall power' + (pw.battery_pct != null ? ` · ${pw.battery_pct} %` : '');
   battery(pw);
   if (pw.source === 'battery') cell('sPwr', 'ON BATTERY', null, pw.undervolt_now ? 'hot' : 'warm',
-    pw.undervolt_now ? 'low voltage' : `for ${mins(pw.on_battery_seconds)}`);
-  else if (pw.undervolt_now == null) cell('sPwr', wall ? 'OK' : '–', null, wall ? 'ok' : null, wall ? 'on wall power' : 'not available');
+    pw.undervolt_now ? 'low voltage' : pw.battery_pct != null ? `${pw.battery_pct} % left` : `for ${mins(pw.on_battery_seconds)}`);
+  else if (pw.undervolt_now == null) cell('sPwr', wall ? 'OK' : '–', null, wall ? 'ok' : null, wall ? onWall : 'not available');
   else if (pw.undervolt_now) cell('sPwr', 'LOW', null, 'hot', 'under-voltage: use a better supply');
   else if (pw.throttled_now) cell('sPwr', 'THROTTLED', null, 'warm', 'slowed down to protect itself');
   else if (pw.undervolt_since_boot) cell('sPwr', 'OK', null, 'warm', 'dipped low earlier since start');
-  else cell('sPwr', 'OK', null, 'ok', wall ? 'on wall power' : 'since last start');
+  else cell('sPwr', 'OK', null, 'ok', wall ? onWall : 'since last start');
 };
 const onBoxHost = ON_BOX;
 let fails = 0, t = 0;

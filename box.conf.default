@@ -54,10 +54,11 @@ JELLYFIN_LIBRARIES="movies:Movies shows:Shows kids:Kids documentaries:Documentar
 EMULATORJS_ARCHIVE=""
 
 # --- Raspberry Pi only ------------------------------------------------------
-# PiSugar S Plus battery: "auto" = turned on when GPIO 3 reads wall power during the install.
-# On battery the home page warns, and the box shuts down cleanly after 2 hours. Change that
-# time on the admin page (Battery), or in /etc/emergencybox/power.conf.
-PISUGAR="auto"                             # auto, yes or no
+# PiSugar battery board: splus (PiSugar S Plus), 3 (PiSugar 3 or 3 Plus), no, or "auto" (finds an
+# S Plus on wall power, and a PiSugar 3 only when I2C is already on). Or pick it on the admin page.
+# On battery the home page warns, and the box shuts down cleanly: S Plus after 2 hours, PiSugar 3
+# at 15 % charge. Change that on the admin page (Battery), or in /etc/emergencybox/power.conf.
+PISUGAR="auto"                             # auto, splus, 3 or no
 PI_POWER_OFF_ON_HALT="yes"                 # fully power down on shutdown (EEPROM setting)
 # USB-to-SSD bridges that freeze in UAS mode; forced to plain usb-storage. Empty = none.
 # 0bda:9210 = Realtek RTL9210 (a common NVMe/SATA enclosure chip). Harmless if you don't have one.

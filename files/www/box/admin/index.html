@@ -111,10 +111,17 @@
 
  <section class="sec hide" id="sBatt">
   <h2>Battery</h2>
-  <p class="note">On battery, the box shuts itself down cleanly after this time so its data stays safe. A full battery runs the box about 2 to 3 hours; pick a shorter time if the battery is old or not always full.</p>
+  <p class="note">Pick the PiSugar board under the box: the box can't tell them apart by itself. On battery, the box shuts itself down cleanly before the battery runs out, so its data stays safe.</p>
   <form id="fBatt">
-   <div class="f"><label for="batMin">SHUT DOWN AFTER THIS LONG ON BATTERY</label><select id="batMin"></select></div>
-   <button class="btn sig" type="submit">Save battery time</button>
+   <div class="f"><label for="batBoard">BATTERY BOARD</label><select id="batBoard">
+    <option value="no">None</option>
+    <option value="splus">PiSugar S Plus (no charge level)</option>
+    <option value="3">PiSugar 3 or 3 Plus (shows the charge level)</option>
+   </select></div>
+   <div class="f" id="batMinF"><label for="batMin">SHUT DOWN AFTER THIS LONG ON BATTERY</label><select id="batMin"></select>
+    <p class="note">The S Plus can't measure its charge. A full battery runs the box about 2 to 3 hours; pick a shorter time if the battery is old or not always full.</p></div>
+   <div class="f" id="batPctF"><label for="batPct">SHUT DOWN WHEN THE BATTERY IS AT</label><select id="batPct"></select></div>
+   <button class="btn sig" type="submit">Save battery settings</button>
    <p class="msg" id="batMsg"></p>
   </form>
  </section>
@@ -201,16 +208,26 @@ $('fPw').onsubmit = async e => { e.preventDefault();
     msg($('pMsg'), d.message, true); $('pCur').value = $('pAdmin').value = $('pUser').value = ''; load(); }
   catch (err) { msg($('pMsg'), err.message); } };
 
-// ----- battery (PiSugar S Plus)
-const BATT = [[30, '30 minutes'], [60, '1 hour'], [90, '1.5 hours'], [120, '2 hours'], [150, '2.5 hours'], [180, '3 hours'], [0, 'Never (the box goes off when the battery is empty)']];
+// ----- battery (PiSugar board)
+const BATT_MIN = [[30, '30 minutes'], [60, '1 hour'], [90, '1.5 hours'], [120, '2 hours'], [150, '2.5 hours'], [180, '3 hours'], [0, 'Never (the box goes off when the battery is empty)']];
+const BATT_PCT = [[10, '10 %'], [15, '15 %'], [20, '20 %'], [25, '25 %'], [30, '30 %'], [0, 'Never (the box goes off when the battery is empty)']];
+const opts = (list, v, unit) => (list.some(([x]) => x === v) ? list : [...list, [v, v + unit]])
+  .map(([x, t]) => `<option value="${x}"${x === v ? ' selected' : ''}>${t}</option>`).join('');
+const battShow = () => { const v = $('batBoard').value;
+  $('batMinF').classList.toggle('hide', v !== 'splus'); $('batPctF').classList.toggle('hide', v !== '3'); };
 function renderBattery(b) {
-  $('sBatt').classList.toggle('hide', !b || !b.pisugar);
-  if (!b || !b.pisugar) return;
-  const opts = BATT.some(([m]) => m === b.minutes) ? BATT : [...BATT, [b.minutes, b.minutes + ' minutes']];
-  $('batMin').innerHTML = opts.map(([m, t]) => `<option value="${m}"${m === b.minutes ? ' selected' : ''}>${t}</option>`).join('');
+  $('sBatt').classList.toggle('hide', !b || !b.pi);
+  if (!b || !b.pi) return;
+  $('batBoard').value = b.board;
+  $('batMin').innerHTML = opts(BATT_MIN, b.minutes, ' minutes');
+  $('batPct').innerHTML = opts(BATT_PCT, b.pct, ' %');
+  battShow();
 }
+$('batBoard').onchange = battShow;
 $('fBatt').onsubmit = async e => { e.preventDefault();
-  try { const d = await api('battery', {minutes:+$('batMin').value}); msg($('batMsg'), d.message, true); }
+  const board = $('batBoard').value, changed = board !== S.battery.board;
+  try { const d = await api('battery', {board, minutes:+$('batMin').value, pct:+$('batPct').value});
+    msg($('batMsg'), d.message, true); S.battery = {...S.battery, board}; if (changed) poll(); }
   catch (err) { msg($('batMsg'), err.message); } };
 
 // ----- content

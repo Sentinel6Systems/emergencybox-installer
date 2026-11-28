@@ -6,7 +6,7 @@ POST /api/admin/logout
 GET  /api/admin/state      signed in?, settings, parts, content, USB drives, running job
 POST /api/admin/wifi       {ssid, password}                 change the hotspot (runs the installer's network part)
 POST /api/admin/passwords  {current, admin?, user?}         change the admin / shared user password
-POST /api/admin/battery    {minutes}                        battery shutdown time (power.conf, 0 = never)
+POST /api/admin/battery    {board, minutes, pct}            battery board and shutdown (power.conf, 0 = never)
 POST /api/admin/upload-check {kind, sub, name, size}       may this file go in, and under which name?
 POST /api/admin/upload?kind=..&sub=..&name=..   raw body    add a file to the content (streamed to disk)
     Movies: sub is "<library>/<Title>", and the files are named after the title (see store_name).
@@ -78,27 +78,39 @@ def log(msg):
 
 
 # ---------- power.conf (boxd's battery settings, made by the installer) ------------------------
+BOARDS = ("no", "splus", "3")       # none, PiSugar S Plus, PiSugar 3 / 3 Plus
+
+
 def battery_get():
-    """{"pisugar": the box watches a PiSugar battery, "minutes": shutdown after this long on it}."""
+    """{"pi": a Raspberry Pi, "board": one of BOARDS, "minutes": S Plus shutdown after this long on
+    battery, "pct": PiSugar 3 shutdown at this charge}."""
+    try:
+        with open("/proc/device-tree/model", "rb") as f:
+            pi = b"Raspberry Pi" in f.read()
+    except OSError:
+        pi = False
     try:
         with open(POWER_CONF) as f:
             vals = conf_parse(f.read())
     except OSError:
-        return {"pisugar": False, "minutes": 0}
-    m = vals.get("BATTERY_SHUTDOWN_MIN", "")
-    return {"pisugar": vals.get("PISUGAR") == "yes", "minutes": int(m) if m.isdigit() else 120}
+        vals = {}
+    m, p = vals.get("BATTERY_SHUTDOWN_MIN", ""), vals.get("BATTERY_SHUTDOWN_PCT", "")
+    board = {"yes": "splus"}.get(vals.get("PISUGAR"), vals.get("PISUGAR"))
+    return {"pi": pi, "board": board if board in BOARDS else "no",
+            "minutes": int(m) if m.isdigit() else 120, "pct": int(p) if p.isdigit() else 15}
 
 
-def battery_set(minutes):
+def battery_set(changes):
     with open(POWER_CONF) as f:
         lines = f.read().split("\n")
-    new = f"BATTERY_SHUTDOWN_MIN={minutes}"
-    for i, line in enumerate(lines):
-        if line.startswith("BATTERY_SHUTDOWN_MIN="):
-            lines[i] = new
-            break
-    else:
-        lines.insert(len(lines) - 1 if lines and lines[-1] == "" else len(lines), new)
+    for k, v in changes.items():
+        new = f"{k}={v}"
+        for i, line in enumerate(lines):
+            if line.startswith(k + "="):
+                lines[i] = new
+                break
+        else:
+            lines.insert(len(lines) - 1 if lines and lines[-1] == "" else len(lines), new)
     with open(POWER_CONF + ".tmp", "w") as f:
         f.write("\n".join(lines))
     os.replace(POWER_CONF + ".tmp", POWER_CONF)
@@ -865,14 +877,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, {"ok": True, "message": f'The Wi-Fi restarts in a few seconds as "{ssid}". Join it with the new password, then open the box again.'})
 
     def battery(self, b):
-        m = b.get("minutes")
-        if type(m) is not int or not 0 <= m <= 1440:
-            raise ApiError(400, "Pick a time from the list.")
-        if not battery_get()["pisugar"]:
-            raise ApiError(409, "This box has no PiSugar battery set up.")
-        battery_set(m)
-        log(f"battery shutdown after {m} min" if m else "battery shutdown off")
-        self.send(200, {"ok": True, "message": "Saved. The box uses the new time right away."})
+        board, m, p = b.get("board"), b.get("minutes"), b.get("pct")
+        if board not in BOARDS:
+            raise ApiError(400, "Pick a battery board from the list.")
+        if type(m) is not int or not 0 <= m <= 1440 or type(p) is not int or not 0 <= p <= 90:
+            raise ApiError(400, "Pick a time or charge from the list.")
+        now = battery_get()
+        if not now["pi"]:
+            raise ApiError(409, "Battery boards are for a Raspberry Pi box.")
+        if board != now["board"] and job_busy():
+            raise ApiError(409, "Something else is still running. Wait for it to finish.")
+        battery_set({"BATTERY_SHUTDOWN_MIN": m, "BATTERY_SHUTDOWN_PCT": p})
+        log(f"battery: board {board}, shutdown after {m} min (S Plus) / at {p} % (PiSugar 3)")
+        if board == now["board"]:
+            return self.send(200, {"ok": True, "message": "Saved. The box uses it right away."})
+        # The installer owns the board choice: it turns I2C on or off and checks the board answers
+        conf_set({"PISUGAR": board})
+        start_job("Setting up the battery board", installer("landing"))
+        self.send(200, {"ok": True, "message": "Saved. Setting up the battery board: the steps show above."})
 
     def passwords(self, b):
         cur, new_admin, new_user = b.get("current", ""), b.get("admin") or None, b.get("user") or None

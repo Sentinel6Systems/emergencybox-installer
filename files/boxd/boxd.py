@@ -12,7 +12,7 @@ GET  /api/network   connections (Ethernet, Wi-Fi, VPN) and their traffic: ?range
 
 Python standard library only. Listens on 127.0.0.1; nginx proxies /api/ to it.
 """
-import glob, json, os, re, shlex, shutil, signal, subprocess, threading, time
+import ctypes, fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -572,18 +572,74 @@ def network(rng):
     return {"range": rng, "connections": out}
 
 
-# ---------- power source: a PiSugar S Plus tells wall power from battery on GPIO 3 ----------
-# pinctrl shows "3: ip pu | lo" on wall power and "| hi" on battery. The S Plus has no fuel gauge,
-# so there is no battery percentage. I2C must stay off: it would take the pin.
+# ---------- power source: a PiSugar battery board tells wall power from battery ----------
+# PiSugar S Plus: GPIO 3 reads "3: ip pu | lo" on wall power and "| hi" on battery. It has no fuel
+#   gauge, so the box shuts down after a time on battery. I2C must stay off: it would take the pin.
+# PiSugar 3 / 3 Plus: a microcontroller on I2C bus 1 at 0x57 (docs.pisugar.com, "PiSugar 3 I2C"),
+#   I2C on. It knows the charge, so the box shuts down at a charge level instead.
+# Neither can be told apart from software (no model register), so the owner picks the board.
 # Settings in POWER_CONF, read every check (a change needs no reinstall):
-#   PISUGAR=yes|no            no = don't watch the pin (without a PiSugar it reads hi, which looks like battery)
-#   BATTERY_SHUTDOWN_MIN=120  clean shutdown after this long on battery; 0 = never (Admin > Battery)
+#   PISUGAR=splus|3|no        which board ("yes" = splus, from before the PiSugar 3); no = don't watch
+#   BATTERY_SHUTDOWN_MIN=120  S Plus: clean shutdown after this long on battery; 0 = never (Admin > Battery)
+#   BATTERY_SHUTDOWN_PCT=15   PiSugar 3: clean shutdown at this charge; 0 = never (Admin > Battery)
 PINCTRL = shlex.split(os.environ.get("BOXD_PINCTRL", "pinctrl get 3"))
 POWEROFF = shlex.split(os.environ.get("BOXD_POWEROFF", "systemctl poweroff"))
 POWER_CONF = os.environ.get("BOXD_POWER_CONF", "/etc/emergencybox/power.conf")
 POWER_STATE = os.path.join(STATE_DIR, "power-source.json")
 SHUTDOWN_MIN_DEFAULT = 120          # a full 5000 mAh S Plus runs a busy Pi 4 + SSD about 2-3 h
+SHUTDOWN_PCT_DEFAULT = 15           # the charge estimate falls fast near empty: keep a margin
 DEBOUNCE = 3                     # identical reads (2 s apart) before a change counts
+I2C_BUS = os.environ.get("BOXD_I2C", "/dev/i2c-1")
+PS3_ADDR = 0x57
+# PiSugar 3 registers (the docs, and PiSugar's own pisugar-power-manager-rs): 0x02 bit 7 = wall power,
+# bit 5 = 5 V output on (clearing it cuts the output once the 0x09 countdown, in seconds, runs out;
+# 0x09 is 0 after every start, so it is set first), bit 4 = start again when wall power returns;
+# 0x0B = write protect (0x29 unlocks, 0 locks, firmware 1.2.4+); 0x22/0x23 = battery mV, high byte
+# first; 0x2A = charge in %.
+PS3_CUT_DELAY = 180                 # s from the clean shutdown to the cut: the Pi has halted by then
+
+
+class I2C:
+    """SMBus byte reads and writes through the kernel's i2c-dev, as i2cget/i2cset do. Stdlib only:
+    i2c-tools may not be on an offline box. Raises OSError when the bus or the board isn't there."""
+
+    class _Data(ctypes.Union):
+        _fields_ = [("byte", ctypes.c_uint8), ("word", ctypes.c_uint16), ("block", ctypes.c_uint8 * 34)]
+
+    class _Args(ctypes.Structure):          # struct i2c_smbus_ioctl_data
+        _fields_ = [("read_write", ctypes.c_uint8), ("command", ctypes.c_uint8),
+                    ("size", ctypes.c_uint32), ("data", ctypes.c_void_p)]
+
+    I2C_SLAVE, I2C_SMBUS, READ, WRITE, BYTE_DATA = 0x0703, 0x0720, 1, 0, 2
+
+    def __init__(self, bus=I2C_BUS, addr=PS3_ADDR):
+        self.bus, self.addr = bus, addr
+
+    def _xfer(self, rw, reg, val=0):
+        data = self._Data(); data.byte = val
+        args = self._Args(rw, reg, self.BYTE_DATA, ctypes.addressof(data))
+        fd = os.open(self.bus, os.O_RDWR)
+        try:
+            fcntl.ioctl(fd, self.I2C_SLAVE, self.addr)
+            fcntl.ioctl(fd, self.I2C_SMBUS, args)
+        finally:
+            os.close(fd)
+        return data.byte
+
+    def read(self, reg):
+        return self._xfer(self.READ, reg)
+
+    def write(self, reg, val):
+        self._xfer(self.WRITE, reg, val)
+
+
+def ps3_read(i2c):
+    """(source, charge %, battery mV) from a PiSugar 3. OSError if it doesn't answer like one."""
+    ctl, pct = i2c.read(0x02), i2c.read(0x2A)
+    mv = i2c.read(0x22) << 8 | i2c.read(0x23)
+    if pct > 100 or not 2500 <= mv <= 4500:
+        raise OSError(f"0x{PS3_ADDR:02x} doesn't look like a PiSugar 3 ({pct} %, {mv} mV)")
+    return ("external" if ctl & 0x80 else "battery"), pct, mv
 
 
 def pin_source(out):
@@ -595,27 +651,36 @@ def pin_source(out):
 
 
 def power_conf(text):
-    """(watch the pin?, minutes on battery before shutdown). Bad values fall back to the defaults."""
+    """(board: "splus", "pisugar3" or None, minutes on battery before shutdown, charge % to shut
+    down at). Bad values fall back to the defaults."""
     conf = {}
     for line in text.splitlines():
         k, _, v = line.partition("=")
         conf[k.strip()] = v.split("#")[0].strip().strip('"\'')
-    m = conf.get("BATTERY_SHUTDOWN_MIN", "")
+    m, p = conf.get("BATTERY_SHUTDOWN_MIN", ""), conf.get("BATTERY_SHUTDOWN_PCT", "")
     minutes = int(m) if m.isdigit() and int(m) <= 1440 else SHUTDOWN_MIN_DEFAULT
-    return conf.get("PISUGAR") == "yes", minutes
+    pct = int(p) if p.isdigit() and int(p) <= 90 else SHUTDOWN_PCT_DEFAULT
+    board = {"yes": "splus", "splus": "splus", "3": "pisugar3"}.get(conf.get("PISUGAR"))
+    return board, minutes, pct
 
 
 class PowerWatch:
-    """Debounced power source and the battery shutdown countdown. Clock, commands and files can be
-    swapped for tests."""
+    """Debounced power source, the charge (PiSugar 3) and the battery shutdown. Clock, commands,
+    I2C and files can be swapped for tests."""
 
-    def __init__(self, run_cmd=None, now=time.time, poweroff=None, conf=POWER_CONF, state=POWER_STATE, boot_time=None):
+    def __init__(self, run_cmd=None, now=time.time, poweroff=None, conf=POWER_CONF, state=POWER_STATE,
+                 boot_time=None, i2c=None):
         self.run = run_cmd or run
+        self.i2c = i2c or I2C()
         self.now, self.conf, self.state = now, conf, state
         self.poweroff = poweroff or (lambda: later(POWEROFF))
         self.source, self.since, self.fired = "unknown", None, False
         self.cand, self.cand_t, self.count = None, None, 0
-        self.minutes = SHUTDOWN_MIN_DEFAULT
+        self.board, self.minutes, self.pct_limit = None, SHUTDOWN_MIN_DEFAULT, SHUTDOWN_PCT_DEFAULT
+        self.pct = self.mv = None
+        self.low = 0                    # PiSugar 3 reads in a row at or under the shutdown charge
+        self.i2c_err = None             # logged once per kind of error, not every 2 s
+        self.i2c_next = 0               # after an error, try again only every 30 s: a stuck bus takes ~1 s a read
         self.resume = None              # battery start time from before a boxd restart (not a reboot)
         try:
             with open(state) as f:
@@ -638,38 +703,86 @@ class PowerWatch:
         except OSError:
             pass
 
+    def read_board(self):
+        """"external", "battery" or None (no board set, or it can't be read)."""
+        self.pct = self.mv = None
+        if self.board == "splus":
+            return pin_source(self.run(PINCTRL))
+        if self.board == "pisugar3" and self.now() >= self.i2c_next:
+            try:
+                got, self.pct, self.mv = ps3_read(self.i2c)
+                self.i2c_err = None
+                return got
+            except OSError as e:
+                self.i2c_next = self.now() + 30
+                if str(e) != self.i2c_err:
+                    self.i2c_err = str(e)
+                    self.log(f"can't read the PiSugar 3 on {I2C_BUS} ({e}): is I2C on? Restart the box after choosing the board")
+        return None
+
     def tick(self):
-        watch, self.minutes = power_conf(read(self.conf))
+        self.board, self.minutes, self.pct_limit = power_conf(read(self.conf))
         now = self.now()
-        got = (pin_source(self.run(PINCTRL)) if watch else None) or "unknown"
+        got = self.read_board() or "unknown"
         if got != self.cand:
             self.cand, self.cand_t, self.count = got, now, 0
         self.count += 1
         if self.count >= DEBOUNCE and got != self.source:
             old, was = self.source, self.since
-            self.source, self.since, self.fired = got, self.cand_t, False
+            self.source, self.since, self.fired, self.low = got, self.cand_t, False, 0
             if got == "battery" and self.resume:
                 self.since = self.resume
             self.resume = None
-            if got == "battery":
+            if got == "battery" and self.board == "pisugar3":
+                self.log(f"on battery ({self.pct} %, {self.mv} mV)" + (f"; clean shutdown at {self.pct_limit} % unless wall power returns"
+                                                                      if self.pct_limit else "; battery shutdown is off"))
+            elif got == "battery":
                 self.log("on battery (GPIO 3 high)" + (f"; clean shutdown after {self.minutes} min unless wall power returns"
                                                        if self.minutes else "; battery shutdown is off"))
             elif old == "battery":
                 self.log(f"wall power back after {round((now - was) / 60, 1)} min on battery; shutdown countdown cancelled")
-            elif got == "unknown" and watch:
+            elif got == "unknown" and self.board == "splus":
                 self.log("can't read GPIO 3 (pinctrl missing, or the pin isn't an input): source unknown")
             self.save()
-        if self.source == "battery" and self.minutes and not self.fired and now - self.since >= self.minutes * 60:
+        if self.source != "battery" or self.fired:
+            return
+        if self.board == "pisugar3":
+            self.low = self.low + 1 if self.pct_limit and self.pct is not None and self.pct <= self.pct_limit else 0
+            if self.low >= DEBOUNCE:
+                self.fired = True
+                self.log(f"battery at {self.pct} % ({self.mv} mV, limit {self.pct_limit} %): shutting down cleanly")
+                self.ps3_cut()
+                self.poweroff()
+        elif self.minutes and now - self.since >= self.minutes * 60:
             self.fired = True
             self.log(f"on battery for {round((now - self.since) / 60, 1)} min (limit {self.minutes} min): shutting down cleanly")
             self.poweroff()
 
+    def ps3_cut(self):
+        """Have the PiSugar 3 cut its 5 V PS3_CUT_DELAY s after the shutdown starts, so the box is
+        really off and starts again by itself when wall power returns. If the delay doesn't take,
+        no cut: a plain shutdown, never a cut while the Pi still writes."""
+        try:
+            self.i2c.write(0x0B, 0x29)                  # unlock (older firmware has no lock)
+            self.i2c.write(0x09, PS3_CUT_DELAY)
+            if self.i2c.read(0x09) != PS3_CUT_DELAY:
+                raise OSError("the delay didn't take")
+            ctl = self.i2c.read(0x02)
+            self.i2c.write(0x02, (ctl | 0x10) & ~0x20 & 0xFF)  # start again on wall power; cut after the delay
+            self.i2c.write(0x0B, 0)
+            self.log(f"PiSugar 3 cuts the power in {PS3_CUT_DELAY} s and starts the box again when wall power returns")
+        except OSError as e:
+            self.log(f"PiSugar 3: power cut not set ({e}); plain shutdown")
+
     def status(self):
         now = self.now()
         bat = self.source == "battery"
-        left = max(0, round(self.since + self.minutes * 60 - now)) if bat and self.minutes else None
-        return {"source": self.source, "on_battery_seconds": round(now - self.since) if bat else None,
-                "shutdown_in_seconds": left, "shutdown_after_min": self.minutes or None}
+        timed = self.board != "pisugar3" and self.minutes
+        left = max(0, round(self.since + self.minutes * 60 - now)) if bat and timed else None
+        return {"source": self.source, "board": self.board, "on_battery_seconds": round(now - self.since) if bat else None,
+                "shutdown_in_seconds": left, "shutdown_after_min": (self.minutes or None) if self.board != "pisugar3" else None,
+                "battery_pct": self.pct, "battery_v": round(self.mv / 1000, 2) if self.mv else None,
+                "shutdown_at_pct": (self.pct_limit or None) if self.board == "pisugar3" else None}
 
 
 power = PowerWatch()
@@ -737,6 +850,12 @@ def stop(*_):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--probe-pisugar3"]:          # the installer: is a PiSugar 3 answering?
+        try:
+            src, pct, mv = ps3_read(I2C())
+            print(f"{src}, {pct} %, {mv} mV"); sys.exit(0)
+        except OSError as e:
+            print(e); sys.exit(1)
     net_load()
     signal.signal(signal.SIGTERM, stop)
     threading.Thread(target=sampler, daemon=True).start()

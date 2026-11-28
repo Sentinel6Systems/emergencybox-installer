@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""boxd power source and battery shutdown, with a faked pinctrl, clock and poweroff.
+"""boxd power source and battery shutdown, with a faked pinctrl, I2C, clock and poweroff.
 
 Run:  python3 tests/test_power.py
 """
@@ -17,17 +17,45 @@ HI = " 3: ip    pu | hi // GPIO3 = input\n"
 I2C = " 3: a0    pu | hi // GPIO3 = SCL1\n"
 
 
+class FakeI2C:
+    """A PiSugar 3's registers. gone=True: nothing answers (I2C off, or no board)."""
+
+    def __init__(self, wall=True, pct=80, mv=4000):
+        self.reg = {0x02: 0x7C, 0x09: 0, 0x0B: 0, 0x2A: pct}   # 0x7C: charging, output on, auto start, anti-touch
+        self.wall(wall); self.volts(mv)
+        self.gone, self.writes, self.ignore = False, [], set()
+
+    def wall(self, on):
+        self.reg[0x02] = self.reg[0x02] | 0x80 if on else self.reg[0x02] & ~0x80
+
+    def volts(self, mv):
+        self.reg[0x22], self.reg[0x23] = mv >> 8, mv & 0xFF
+
+    def read(self, reg):
+        if self.gone:
+            raise OSError(6, "No such device or address")
+        return self.reg.get(reg, 0)
+
+    def write(self, reg, val):
+        if self.gone:
+            raise OSError(6, "No such device or address")
+        self.writes.append((reg, val))
+        if reg not in self.ignore:
+            self.reg[reg] = val
+
+
 class Box:
-    """A PowerWatch with a fake pin, clock and poweroff. Each tick moves the clock 2 s."""
+    """A PowerWatch with a fake pin, I2C, clock and poweroff. Each tick moves the clock 2 s."""
 
     def __init__(self, conf="PISUGAR=yes\nBATTERY_SHUTDOWN_MIN=20\n", state=None, boot_time=0):
         self.dir = tempfile.mkdtemp()
         self.conf = os.path.join(self.dir, "power.conf")
         self.set_conf(conf)
         self.pin, self.t, self.offs = LO, 1000.0, 0
+        self.i2c = FakeI2C()
         self.state = state or os.path.join(self.dir, "power-source.json")
         self.w = boxd.PowerWatch(run_cmd=lambda cmd: self.pin, now=lambda: self.t, poweroff=self.off,
-                                 conf=self.conf, state=self.state, boot_time=boot_time)
+                                 conf=self.conf, state=self.state, boot_time=boot_time, i2c=self.i2c)
 
     def set_conf(self, text):
         with open(self.conf, "w") as f:
@@ -120,9 +148,12 @@ class ShutdownTests(unittest.TestCase):
 
     def test_bad_config_uses_default(self):
         for bad in ("abc", "-5", "1.5", "99999", ""):
-            self.assertEqual(boxd.power_conf(f"PISUGAR=yes\nBATTERY_SHUTDOWN_MIN={bad}\n"), (True, boxd.SHUTDOWN_MIN_DEFAULT), bad)
-        self.assertEqual(boxd.power_conf('BATTERY_SHUTDOWN_MIN="5"  # minutes\nPISUGAR=yes'), (True, 5))
-        self.assertEqual(boxd.power_conf(""), (False, boxd.SHUTDOWN_MIN_DEFAULT))
+            self.assertEqual(boxd.power_conf(f"PISUGAR=yes\nBATTERY_SHUTDOWN_MIN={bad}\nBATTERY_SHUTDOWN_PCT={bad}\n"),
+                             ("splus", boxd.SHUTDOWN_MIN_DEFAULT, boxd.SHUTDOWN_PCT_DEFAULT), bad)
+        self.assertEqual(boxd.power_conf('BATTERY_SHUTDOWN_MIN="5"  # minutes\nPISUGAR=yes')[:2], ("splus", 5))
+        self.assertEqual(boxd.power_conf("PISUGAR=splus")[0], "splus")
+        self.assertEqual(boxd.power_conf("PISUGAR=3\nBATTERY_SHUTDOWN_PCT=20"), ("pisugar3", boxd.SHUTDOWN_MIN_DEFAULT, 20))
+        self.assertEqual(boxd.power_conf(""), (None, boxd.SHUTDOWN_MIN_DEFAULT, boxd.SHUTDOWN_PCT_DEFAULT))
 
     def test_config_change_needs_no_restart(self):
         b = Box(conf="PISUGAR=yes\nBATTERY_SHUTDOWN_MIN=20\n")
@@ -140,6 +171,83 @@ class ShutdownTests(unittest.TestCase):
         rebooted = Box(state=b.state, boot_time=b.t - 5)   # the box booted after that battery start
         rebooted.t = b.t; rebooted.ticks(3, HI)
         self.assertNotEqual(rebooted.w.since, since)
+
+
+class PiSugar3Tests(unittest.TestCase):
+    CONF = "PISUGAR=3\nBATTERY_SHUTDOWN_MIN=1\nBATTERY_SHUTDOWN_PCT=15\n"   # the minutes don't apply to it
+
+    def test_source_charge_volts(self):
+        b = Box(conf=self.CONF)
+        self.assertEqual(b.ticks(3), "external")
+        st = b.w.status()
+        self.assertEqual((st["board"], st["battery_pct"], st["battery_v"], st["shutdown_at_pct"]), ("pisugar3", 80, 4.0, 15))
+        b.i2c.wall(False)
+        self.assertEqual(b.ticks(3), "battery")
+        self.assertIsNone(b.w.status()["shutdown_in_seconds"])   # no countdown: it goes by charge
+
+    def test_pin_ignored(self):
+        b = Box(conf=self.CONF); b.i2c.wall(False)
+        self.assertEqual(b.ticks(3, LO), "battery")
+
+    def test_not_answering_is_unknown(self):
+        b = Box(conf=self.CONF); b.ticks(3)
+        b.i2c.gone = True
+        self.assertEqual(b.ticks(3), "unknown")
+        self.assertIsNone(b.w.status()["battery_pct"])
+        b.i2c.gone = False
+        self.assertEqual(b.ticks(3), "unknown")     # a failed bus is tried again only every 30 s
+        self.assertEqual(b.ticks(15), "external")
+
+    def test_not_a_pisugar(self):
+        for pct, mv in ((180, 4000), (80, 0), (80, 0xFFFF)):
+            b = Box(conf=self.CONF); b.i2c.reg[0x2A] = pct; b.i2c.volts(mv)
+            self.assertEqual(b.ticks(3), "unknown", (pct, mv))
+
+    def test_shutdown_at_charge_with_cut(self):
+        b = Box(conf=self.CONF); b.i2c.wall(False)
+        b.ticks(3)
+        b.ticks(400)                    # well past the S Plus minute: no shutdown by time
+        self.assertEqual(b.offs, 0)
+        b.i2c.reg[0x2A] = 15
+        b.ticks(2)
+        self.assertEqual(b.offs, 0)     # one blip at the limit isn't enough
+        b.ticks(1)
+        self.assertEqual(b.offs, 1)
+        self.assertEqual(b.i2c.writes[:2], [(0x0B, 0x29), (0x09, boxd.PS3_CUT_DELAY)])
+        ctl = b.i2c.reg[0x02]
+        self.assertFalse(ctl & 0x20)    # output cut armed
+        self.assertTrue(ctl & 0x10)     # starts again on wall power
+        self.assertTrue(ctl & 0x48 == 0x48)   # other bits kept
+        self.assertEqual(b.i2c.writes[-1], (0x0B, 0))   # locked again
+        b.ticks(30)
+        self.assertEqual(b.offs, 1)
+
+    def test_no_cut_if_delay_does_not_take(self):
+        b = Box(conf=self.CONF); b.i2c.wall(False); b.i2c.reg[0x2A] = 10
+        b.i2c.ignore = {0x09}
+        b.ticks(6)
+        self.assertEqual(b.offs, 1)     # still a clean shutdown
+        self.assertTrue(b.i2c.reg[0x02] & 0x20)   # but the output stays on: never a cut mid-shutdown
+        self.assertNotIn(0x02, [r for r, _ in b.i2c.writes])
+
+    def test_blip_under_limit_resets(self):
+        b = Box(conf=self.CONF); b.i2c.wall(False); b.ticks(3)
+        for _ in range(5):
+            b.i2c.reg[0x2A] = 14; b.ticks(2)
+            b.i2c.reg[0x2A] = 16; b.ticks(1)
+        self.assertEqual(b.offs, 0)
+
+    def test_wall_power_back_cancels(self):
+        b = Box(conf=self.CONF); b.i2c.wall(False); b.i2c.reg[0x2A] = 10
+        b.ticks(2); b.i2c.wall(True)
+        b.ticks(10)
+        self.assertEqual(b.offs, 0)
+
+    def test_zero_never(self):
+        b = Box(conf="PISUGAR=3\nBATTERY_SHUTDOWN_PCT=0\n"); b.i2c.wall(False); b.i2c.reg[0x2A] = 1
+        b.ticks(20)
+        self.assertEqual(b.offs, 0)
+        self.assertIsNone(b.w.status()["shutdown_at_pct"])
 
 
 class ApiTests(unittest.TestCase):
