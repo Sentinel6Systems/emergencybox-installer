@@ -56,7 +56,7 @@ KINDS = {
 APP_SECTIONS = {
     "android": ("Android", (".apk",)),
     "windows": ("Windows", (".exe", ".msi", ".msix", ".appx", ".zip")),
-    "linux": ("Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".tar.gz", ".tar.xz", ".zip")),
+    "linux": ("Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".whl", ".tar.gz", ".tar.xz", ".zip")),
 }
 # Jellyfin's library type by folder name, as files/jellyfin/setup.py makes them (anything else: movies)
 SHOW_LIBS, OTHER_LIBS = ("shows", "tv"), ("youtube", "music")

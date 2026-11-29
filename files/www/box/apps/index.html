@@ -69,6 +69,7 @@ const LINUX = [
   [/\.deb$/i, '.deb (Ubuntu, Mint, Debian): open it with the Software Manager, or run <span class="mono">sudo apt install ./name.deb</span>'],
   [/\.rpm$/i, '.rpm (Fedora): open it, or run <span class="mono">sudo dnf install ./name.rpm</span>'],
   [/\.appimage$/i, '.AppImage (any Linux): right-click it, Properties, allow it to run as a program; then open it'],
+  [/\.whl$/i, '.whl (a Python app, like CHIRP): run <span class="mono">sudo apt install pipx python3-wxgtk4.0</span> once, then <span class="mono">pipx install --system-site-packages ./name.whl</span>'],
   [/\.flatpak$/i, '.flatpak: run <span class="mono">flatpak install ./name.flatpak</span>'],
   [/deb\.tar\.gz$/i, '.deb packages in a .tar.gz (LibreOffice): unpack it, then in that same folder run <span class="mono">sudo apt install ./*/DEBS/*.deb</span>'],
   [/rpm\.tar\.gz$/i, '.rpm packages in a .tar.gz (LibreOffice): unpack it, then in that same folder run <span class="mono">sudo dnf install ./*/RPMS/*.rpm</span>'],

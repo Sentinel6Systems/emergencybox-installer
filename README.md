@@ -64,7 +64,7 @@ dashboard (Libraries, Scan All Libraries).
 
 The App store (`http://box.lan/box/apps/`) offers installers to download: `.apk` for Android;
 `.exe`, `.msi`, `.msix`, `.appx` or `.zip` for Windows; `.deb`, `.rpm`, `.AppImage`, `.flatpak`,
-`.tar.gz` or `.tar.xz` for Linux. Put the version in the file name (`Fieldmap-0.2.7.apk`) and the
+`.whl`, `.tar.gz` or `.tar.xz` for Linux. Put the version in the file name (`Fieldmap-0.2.7.apk`) and the
 page shows it, with the size and the file's SHA-256 so people can check it. A visitor sees their
 own kind of device first. Get the installers from the makers' own sites.
 

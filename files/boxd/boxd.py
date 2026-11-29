@@ -394,7 +394,7 @@ def parts():
 APP_SECTIONS = (
     ("android", "Android", (".apk",)),
     ("windows", "Windows", (".exe", ".msi", ".msix", ".appx", ".zip")),
-    ("linux", "Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".tar.gz", ".tar.xz", ".zip")),
+    ("linux", "Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".whl", ".tar.gz", ".tar.xz", ".zip")),
 )
 APP_SUMS = os.path.join(STATE_DIR, "app-sums.json")
 _sums = {"v": None}          # "section/file" -> [size, mtime_ns, sha256]
