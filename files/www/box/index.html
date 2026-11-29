@@ -208,7 +208,7 @@ if (ON_BOX) fetch('/api/doctor', {cache: 'no-store'}).then(r => r.json()).then(d
   const el = document.createElement('div');
   el.className = 'doctor mono';
   el.setAttribute('role', 'status');
-  el.textContent = 'SELF-CHECK: ' + (bad.join(', ') || 'a problem') + ' not working. Try Restart below; if it stays, the box may need repair.';
+  el.textContent = 'SELF-CHECK: ' + (bad.join(', ') || 'a problem') + ' not working. Try Restart at the top of this page; if it stays, the box may need repair.';
   const g = document.getElementById('grid'); g.parentNode.insertBefore(el, g);
 }).catch(() => {});
 /* My files: show the card once the file service answers */

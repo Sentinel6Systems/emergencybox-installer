@@ -3,6 +3,8 @@ Description=EmergencyBox Books (Calibre-Web)
 After=local-fs.target network.target
 
 [Service]
+# it doesn't stop on SIGTERM quickly; without this a restart waits 90 s for systemd's kill
+TimeoutStopSec=15
 User=calibreweb
 Group=calibreweb
 Environment=CALIBRE_DBPATH=/var/lib/calibre-web

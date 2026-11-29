@@ -40,6 +40,26 @@ def restart(unit):
         time.sleep(3)
 
 
+def active_wait(unit, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        time.sleep(3)
+        if active(unit):
+            return True
+    return False
+
+
+def http_wait(path, secs):
+    """A service that was just (re)started takes a while to answer (Calibre-Web: 10-30 s on a Pi)."""
+    end = time.time() + secs
+    while True:
+        if http_ok(path):
+            return True
+        if time.time() > end:
+            return False
+        time.sleep(3)
+
+
 def http_ok(path):
     try:
         req = urllib.request.Request("http://127.0.0.1" + path, headers={"Host": ADDRESS})
@@ -90,15 +110,16 @@ def run():
             c = {"name": "", "ok": False, "fixed": False, "detail": ""}
             if kind == "service" and len(w) >= 2:
                 unit, c["name"] = w[1], " ".join(w[2:]) or w[1]
-                c["ok"] = active(unit)
+                c["ok"] = active(unit) or active_wait(unit, 15)      # it may be restarting right now
                 if not c["ok"]:
                     restart(unit); c["ok"] = c["fixed"] = active(unit)
                 c["detail"] = unit
             elif kind == "http" and len(w) >= 3:
                 path, unit, c["name"] = w[1], w[2], " ".join(w[3:]) or w[1]
-                c["ok"] = http_ok(path)
+                # a miss may be a service that is just restarting (an update, the admin page): ask again first
+                c["ok"] = http_ok(path) or http_wait(path, 15)
                 if not c["ok"] and unit != "-":
-                    restart(unit); c["ok"] = c["fixed"] = http_ok(path)
+                    restart(unit); c["ok"] = c["fixed"] = http_wait(path, 90)
                 c["detail"] = path
             elif kind == "hotspot":
                 c["name"] = " ".join(w[1:]) or "Wi-Fi hotspot"
