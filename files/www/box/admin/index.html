@@ -236,6 +236,7 @@ const KINDS = [
   {k:'movies', part:'movies', t:'Movies & shows', n:'Each movie gets its own folder. Pick a movie\'s video together with its subtitles (.srt) and poster (.jpg or .png), check the title, then Upload: the box names them so Jellyfin finds them. Several movies at once work too. For a show, pick its episodes and type the show\'s name.'},
   {k:'books', part:'books', t:'Books', n:''},
   {k:'maps', part:'maps', t:'Maps', n:'Map layer files (.mbtiles) built with fieldmap-server, named like its layers. The map server restarts to pick them up.'},
+  {k:'apps', part:'apps', t:'Apps', n:'Installers people can download from the box’s App store: .apk for Android; .exe, .msi or .zip for Windows; .deb, .rpm, .AppImage, .flatpak or .tar.gz for Linux. Put the version in the file name (Fieldmap-0.2.7.apk) and the page shows it. Download them from the makers’ own sites on another computer.'},
   {k:'games', part:'games', t:'Games', n:'Game ROM files, one folder per game system. Box art comes by itself when the box is online; or add a .png or .jpg with the game’s exact name as its cover.'},
 ];
 function renderContent() {
@@ -255,6 +256,7 @@ function renderContent() {
   const C = S.content[tab];
   let pick = '';
   if (tab === 'games') pick = `<div class="f"><label for="cSub">GAME SYSTEM</label><select id="cSub">${S.systems.map(s => `<option>${esc(s)}</option>`).join('')}</select></div>`;
+  if (tab === 'apps') pick = `<div class="f"><label for="cSub">FOR</label><select id="cSub">${C.groups.map(g => `<option value="${esc(g.id)}"${g.id === appFor ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div>`;
   if (tab === 'movies') pick = `<div class="f"><label for="cSub">LIBRARY</label><select id="cSub">${S.libraries.map(l => `<option value="${esc(l.id)}"${l.id === lib ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div><div id="cStage"></div>`;
   if (tab === 'maps') pick = `<p class="note mono">${S.map_layers.map(m => m + '.mbtiles').join(' · ')}</p>`;
   const groups = C.groups.map(g => {
@@ -272,7 +274,9 @@ function renderContent() {
       `<div class="files">${rows || '<p class="empty">Nothing here yet.</p>'}</div>`;
   }).join('');
   $('cBody').innerHTML = `<p class="note">${esc(K.n)}</p>${pick}<button class="btn sig" id="bUp" type="button">＋ Add files</button>${groups}`;
-  $('bUp').onclick = () => { $('fin').accept = {library:'.zim', maps:'.mbtiles', movies:'video/*,.mkv,.srt,.vtt,.ass,.jpg,.jpeg,.png'}[tab] || ''; $('fin').click(); };
+  $('bUp').onclick = () => { $('fin').accept = {library:'.zim', maps:'.mbtiles', movies:'video/*,.mkv,.srt,.vtt,.ass,.jpg,.jpeg,.png',
+    apps:{android:'.apk', windows:'.exe,.msi,.msix,.appx,.zip', linux:'.deb,.rpm,.appimage,.AppImage,.flatpak,.gz,.xz,.zip'}[tab === 'apps' ? $('cSub').value : '']}[tab] || ''; $('fin').click(); };
+  if (tab === 'apps') $('cSub').onchange = () => { appFor = $('cSub').value; };
   if (tab === 'movies') { $('cSub').onchange = () => { lib = $('cSub').value; if (staged) stage(staged.files); }; renderStage(); }
   $('cBody').querySelectorAll('.fl button').forEach(b => b.onclick = async () => {
     if (!await confirmDlg('Delete this file?', b.dataset.n, 'Delete')) return;
@@ -290,14 +294,14 @@ function toastUp(t, bad) { const u = document.createElement('div'); u.className 
 $('fin').onchange = async () => {
   const files = [...$('fin').files]; $('fin').value = '';
   if (tab === 'movies') return stage(files);
-  const sub = tab === 'games' ? $('cSub').value : '';
+  const sub = tab === 'games' || tab === 'apps' ? $('cSub').value : '';
   for (const f of files) await upload(f, tab, sub);
   load();
 };
 
 // Movies & shows: the picked files wait here until their title (their folder) is checked.
 // A movie's subtitles and poster go with the video whose name they start with (or the only video).
-let lib = '', staged = null;
+let lib = '', staged = null, appFor = 'android';
 const VIDEO = /\.(mp4|mkv|m4v|webm|avi|mov)$/i;
 const stem = n => n.replace(/\.[^.]+$/, '');
 const clean = t => t.replace(/[^\p{L}\p{N} ,.!()&'-]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[\s.-]+|[\s.-]+$/g, '').slice(0, 80).trim();

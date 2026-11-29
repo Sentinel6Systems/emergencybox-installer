@@ -12,7 +12,7 @@ GET  /api/network   connections (Ethernet, Wi-Fi, VPN) and their traffic: ?range
 
 Python standard library only. Listens on 127.0.0.1; nginx proxies /api/ to it.
 """
-import ctypes, fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time
+import ctypes, fcntl, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -344,6 +344,7 @@ CONTENT_OF = {
     "maps": (MAPS, (".mbtiles", ".pmtiles"), 1 << 20),
     "movies": ("media", (".mp4", ".mkv", ".m4v", ".webm", ".avi", ".mov")),
     "games": ("games/roms", None),          # any file but a picture: those are box art
+    "apps": ("apps", None),
 }
 PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 _parts = {"t": 0, "v": None}
@@ -386,6 +387,87 @@ def parts():
         out[name] = d
     _parts.update(t=now, v=out)
     return out
+
+
+# ---------- apps: installers to download, with their SHA-256 ----------
+# section (folder under CONTENT/apps) -> name shown, file endings offered
+APP_SECTIONS = (
+    ("android", "Android", (".apk",)),
+    ("windows", "Windows", (".exe", ".msi", ".msix", ".appx", ".zip")),
+    ("linux", "Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".tar.gz", ".tar.xz", ".zip")),
+)
+APP_SUMS = os.path.join(STATE_DIR, "app-sums.json")
+_sums = {"v": None}          # "section/file" -> [size, mtime_ns, sha256]
+_sum_lock = threading.Lock()
+_sum_queue = deque()
+_sum_wake = threading.Event()
+
+
+def _sums_load():
+    if _sums["v"] is None:
+        try:
+            with open(APP_SUMS) as f:
+                _sums["v"] = json.load(f)
+        except (OSError, ValueError):
+            _sums["v"] = {}
+    return _sums["v"]
+
+
+def sum_worker():
+    """One file at a time, so a big upload never makes boxd read several at once."""
+    while True:
+        _sum_wake.wait()
+        with _sum_lock:
+            if not _sum_queue:
+                _sum_wake.clear()
+                continue
+            key, path, size, mt = _sum_queue.popleft()
+        h = hashlib.sha256()
+        try:
+            with open(path, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+        except OSError:
+            continue
+        with _sum_lock:
+            sums = _sums_load()
+            sums[key] = [size, mt, h.hexdigest()]
+            try:
+                tmp = APP_SUMS + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(sums, f)
+                os.replace(tmp, APP_SUMS)
+            except OSError:
+                pass
+
+
+def apps():
+    out, seen = [], set()
+    with _sum_lock:
+        sums = _sums_load()
+        for sid, label, ends in APP_SECTIONS:
+            d, files = os.path.join(CONTENT, "apps", sid), []
+            try:
+                names = sorted(os.listdir(d), key=str.lower)
+            except OSError:
+                names = []
+            for n in names:
+                p = os.path.join(d, n)
+                if n.startswith(".") or not n.lower().endswith(ends) or not os.path.isfile(p):
+                    continue
+                st = os.stat(p)
+                key = f"{sid}/{n}"
+                seen.add(key)
+                c = sums.get(key)
+                sha = c[2] if c and c[0] == st.st_size and c[1] == st.st_mtime_ns else None
+                if sha is None and not any(q[0] == key for q in _sum_queue):
+                    _sum_queue.append((key, p, st.st_size, st.st_mtime_ns))
+                    _sum_wake.set()
+                files.append({"name": n, "size": st.st_size, "mtime": int(st.st_mtime), "sha256": sha})
+            out.append({"id": sid, "name": label, "files": files})
+        for k in [k for k in sums if k not in seen]:
+            del sums[k]
+    return {"sections": out}
 
 
 def doctor():
@@ -818,6 +900,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, stats())
         if p == "/api/parts":
             return self.send(200, {"parts": parts()})
+        if p == "/api/apps":
+            return self.send(200, apps())
         if p == "/api/doctor":
             return self.send(200, doctor())
         if p == "/api/power":
@@ -861,4 +945,5 @@ if __name__ == "__main__":
     net_load()
     signal.signal(signal.SIGTERM, stop)
     threading.Thread(target=sampler, daemon=True).start()
+    threading.Thread(target=sum_worker, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

@@ -74,4 +74,4 @@ PI_USB_QUIRKS="0bda:9210:u"
 # Parts are added here as each one is built.
 # Planned: base network web portal landing myfiles library books jellyfin games maps printing
 #          apps office notes power admin doctor
-MODULES="base network web portal landing myfiles library books jellyfin games maps printing office notes admin doctor"
+MODULES="base network web portal landing myfiles library books jellyfin games maps printing apps office notes admin doctor"

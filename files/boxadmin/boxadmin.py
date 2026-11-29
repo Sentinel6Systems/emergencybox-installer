@@ -49,7 +49,14 @@ KINDS = {
     "library": ("zims", (".zim",), "Library (ZIM files)"),
     "maps": (MAPS, (".mbtiles",), "Map layers"),          # absolute: os.path.join keeps it
     "games": ("games/roms", None, "Game ROMs"),
+    "apps": ("apps", None, "Apps"),                   # endings per section: APP_SECTIONS
     "movies": ("media", VIDEOS + SUBTITLES + POSTERS, "Movies & shows"),
+}
+# App store sections: folder under apps/ -> (what the owner sees, file endings), as boxd lists them
+APP_SECTIONS = {
+    "android": ("Android", (".apk",)),
+    "windows": ("Windows", (".exe", ".msi", ".msix", ".appx", ".zip")),
+    "linux": ("Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".tar.gz", ".tar.xz", ".zip")),
 }
 # Jellyfin's library type by folder name, as files/jellyfin/setup.py makes them (anything else: movies)
 SHOW_LIBS, OTHER_LIBS = ("shows", "tv"), ("youtube", "music")
@@ -291,6 +298,10 @@ def kind_dir(kind, sub=""):
         if not sub or sub not in game_systems():
             raise ApiError(400, "Pick a game system.")
         return os.path.join(base, sub)
+    if kind == "apps":
+        if sub not in APP_SECTIONS:
+            raise ApiError(400, "Pick Android, Windows or Linux.")
+        return os.path.join(base, sub)
     if kind == "movies":
         lib, _, folder = sub.partition("/")
         if lib not in [l["id"] for l in jf_libs()]:
@@ -340,6 +351,8 @@ def content():
             groups = [{"id": s, "name": s, "files": list_files(os.path.join(d, s), 1, ends)} for s in game_systems()]
         elif kind == "movies":
             groups = [{**l, "files": list_files(os.path.join(d, l["id"]), 3, ends)} for l in jf_libs()]
+        elif kind == "apps":
+            groups = [{"id": k, "name": n, "files": list_files(os.path.join(d, k), 1, e)} for k, (n, e) in APP_SECTIONS.items()]
         elif kind == "maps":        # only the map layers: the map server keeps its own working files beside them
             groups = [{"id": "", "name": label, "files": [f for f in list_files(d, 1, ends) if f["name"][:-len(".mbtiles")] in MAP_LAYERS]}]
         else:
@@ -397,6 +410,9 @@ def upload_target(kind, sub, name, size):
     ends = KINDS[kind][1]
     if ends and not name.lower().endswith(ends):
         raise ApiError(400, f"{KINDS[kind][2]} takes {', '.join(ends)} files.")
+    if kind == "apps" and not name.lower().endswith(APP_SECTIONS[sub][1]):
+        label, e = APP_SECTIONS[sub]
+        raise ApiError(400, f"{label} takes {', '.join(e)} files.")
     if kind == "maps" and name[:-len(".mbtiles")] not in MAP_LAYERS:
         raise ApiError(400, "Map files must be named like the map server's layers: " + ", ".join(f"{m}.mbtiles" for m in MAP_LAYERS))
     space = free(CONTENT_RW) or {"free": 0}

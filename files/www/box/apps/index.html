@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e110f">
+<title>App store · {{BOX_NAME}}</title>
+<link rel="stylesheet" href="../assets/box.css?v={{CSS_VERSION}}">
+<style>
+/* page-only parts; shared look comes from box.css */
+.how{margin:-4px 0 12px;max-width:80ch}
+.apps{display:grid;gap:10px}
+.app{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;background:var(--panel);border:1px solid var(--line);padding:12px 14px}
+.app .ic{width:42px;height:42px;border:1px solid var(--line);display:grid;place-items:center;color:var(--sig);grid-row:span 2}
+.app .ic svg{width:22px;height:22px}
+.app h3{margin:0;font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.app .ver{color:var(--sig);font-weight:600;margin-left:6px}
+.app .meta{grid-column:2;font-size:12.5px;color:var(--muted);letter-spacing:.03em}
+.app .btn{grid-row:span 2;grid-column:3}
+.app details{grid-column:2 / 4;font-size:12.5px;color:var(--muted)}
+.app summary{cursor:pointer;width:max-content;letter-spacing:.06em}
+.app summary:hover{color:var(--sig)}
+.app code{display:block;margin-top:6px;padding:8px 10px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);overflow-wrap:anywhere;user-select:all}
+.label b{color:var(--ink);font-weight:600}
+.label .you{color:var(--sig)}
+@media (max-width:600px){
+ .app{grid-template-columns:auto minmax(0,1fr)}
+ .app .btn{grid-row:auto;grid-column:1 / 3;width:100%}
+ .app details{grid-column:1 / 3}
+}
+</style>
+</head>
+<body>
+<div class="bar"><div class="wrap">
+ <a class="mark" href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><path d="M12 7v10M7 12h10"/></svg>{{BOX_NAME_UPPER}}</a>
+ <span class="crumb mono">/ APPS</span>
+ <div class="acts"><a class="pwr" href="../index.html">‹ <span>Home</span></a></div>
+</div></div>
+
+<main class="wrap">
+ <section class="page-head">
+  <h1>App store</h1>
+  <p class="lede">Apps to install from the box, no internet needed: for Android phones and tablets, Windows and Linux computers.</p>
+ </section>
+ <div id="list"><p class="note"><span class="spin"></span>Loading…</p></div>
+ <div style="height:40px"></div>
+</main>
+
+<script src="../assets/box.js"></script>
+<script>
+{
+const {$, esc} = BOX;
+const ICON = {
+  android: '<path d="M6 10h12v8a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/><path d="M6 9a6 6 0 0 1 12 0z"/><path d="M8 3.5l1.5 2.5M16 3.5L14.5 6M3.5 11v5M20.5 11v5M9.5 19v2.5M14.5 19v2.5"/><path d="M9.5 6.8h.01M14.5 6.8h.01"/>',
+  windows: '<path d="M3 5.5l8-1.2v7.2H3zM13 4l8-1.2v8.7h-8zM3 13.5h8v7.2l-8-1.2zM13 13.5h8v8.7L13 21z"/>',
+  linux: '<rect x="3" y="4" width="18" height="16"/><path d="M7 9l3 3-3 3M12 15h5"/>',
+};
+const svg = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+const HOW = {
+  android: 'Tap Download, then open the file. The first time, Android asks to allow installs from your browser: allow it, then install.',
+  windows: 'Download, then open the file. If Windows SmartScreen warns, choose More info, then Run anyway (only for apps you trust).',
+  linux: '.deb: <span class="mono">sudo apt install ./file.deb</span> · .AppImage: make it executable, then run it · .flatpak: <span class="mono">flatpak install file.flatpak</span>',
+};
+// The visitor's own kind of device first
+const ua = navigator.userAgent, MINE = /Android/i.test(ua) ? 'android' : /Windows/i.test(ua) ? 'windows' : /Linux|X11/i.test(ua) ? 'linux' : '';
+
+const size = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : b >= 1 << 20 ? (b / (1 << 20)).toFixed(b < 10 << 20 ? 1 : 0) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+// "Fieldmap-v0.2.7-arm64.apk" -> name "Fieldmap", version "0.2.7", rest "arm64"
+function parse(file) {
+  const base = file.replace(/\.(tar\.gz|tar\.xz|[^.]+)$/i, '');
+  const m = base.match(/^(.*?)[\s._-]+v?(\d+(?:\.\d+)+[a-z0-9]*)(?:[\s._-]+(.*))?$/i);
+  const tidy = t => (t || '').replace(/[_]+/g, ' ').replace(/\s*-\s*/g, ' ').trim();
+  return m && m[1] ? {name: tidy(m[1]), ver: m[2], rest: tidy(m[3])} : {name: tidy(base), ver: '', rest: ''};
+}
+const card = (sid, f) => {
+  const a = parse(f.name), ext = (f.name.match(/\.(tar\.gz|tar\.xz|[^.]+)$/i) || ['', ''])[1].toUpperCase();
+  const href = `/apps/files/${encodeURIComponent(sid)}/${encodeURIComponent(f.name)}`;
+  return `<article class="app">
+    <span class="ic">${svg(sid)}</span>
+    <h3>${esc(a.name)}${a.ver ? `<span class="ver mono">${esc(a.ver)}</span>` : ''}</h3>
+    <a class="btn sig" href="${href}" download="${esc(f.name)}">Download</a>
+    <span class="meta mono">${esc([ext, a.rest, size(f.size), new Date(f.mtime * 1000).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})].filter(Boolean).join(' · '))}</span>
+    <details><summary class="mono">SHA-256</summary><code class="mono">${f.sha256 ? esc(f.sha256) : 'Being worked out… reload in a minute.'}</code>
+      <p style="margin:6px 0 0">${esc(f.name)}</p></details>
+  </article>`;
+};
+
+async function load() {
+  const r = await fetch('/api/apps', {cache: 'no-store'});
+  if (!r.ok) throw new Error(`the box answered ${r.status}`);
+  const secs = (await r.json()).sections.sort((a, b) => (b.id === MINE) - (a.id === MINE));
+  $('list').innerHTML = secs.map(s => `<section>
+    <div class="label mono"><b>${esc(s.name.toUpperCase())}</b>${s.id === MINE ? '<span class="you">THIS DEVICE</span>' : ''}${s.files.length}</div>
+    ${s.files.length ? `<p class="note how">${HOW[s.id] || ''}</p><div class="apps">${s.files.map(f => card(s.id, f)).join('')}</div>`
+      : '<p class="empty">Nothing here yet. The admin adds apps on the admin page (Content, Apps).</p>'}
+  </section>`).join('');
+}
+load().catch(e => { $('list').innerHTML = `<p class="empty">Couldn’t load the apps (${esc(e.message)}).</p>`; });
+}
+</script>
+</body>
+</html>

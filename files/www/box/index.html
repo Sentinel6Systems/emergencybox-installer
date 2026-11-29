@@ -146,6 +146,7 @@ const I = {
  film:'<rect x="3" y="5" width="18" height="14"/><path d="M10 9l5 3-5 3z"/>',
  docs:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>',
  note:'<path d="M5 3h14v18H5z"/><path d="M9 8l1.5 1.5L13 7M9 14l1.5 1.5L13 13M15 8h1M15 14h1"/>',
+ apps:'<path d="M12 3v11M7 9l5 5 5-5"/><path d="M4 15v5h16v-5"/>',
  cal:'<rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/>',
  game:'<path d="M7 6h10a5 5 0 0 1 4.9 6l-.8 4a3 3 0 0 1-5.3 1.3L14 15h-4l-1.8 2.3A3 3 0 0 1 2.9 16l-.8-4A5 5 0 0 1 7 6z"/><path d="M6.5 11h3M8 9.5v3"/><path d="M15.5 10.5h.01M17.5 12.5h.01"/>'
 };
@@ -157,6 +158,7 @@ const TILES = [
  {t:'Maps', d:'Offline topo maps: mark up, plan routes and print with grid and compass. Share locations and send messages between phones.', ic:'map', href:CFG.mapHome, part:'maps'},   // empty, it still opens: its Map Builder makes the maps
  {t:'Movies & shows', d:'Movies, shows and prepping videos on any device.', ic:'film', href:'/jellyfin/', part:'movies', meta:'Sign in <b>{{USER_NAME}} / {{USER_PASSWORD}}</b>'},
  {t:'Games', d:'Classic Super Nintendo and Sega games. Play in the browser; a Bluetooth controller works too.', ic:'game', href:'/games/', part:'games'},
+ {t:'App store', d:'Apps for Android phones, Windows and Linux computers, ready to install. No internet needed.', ic:'apps', href:'apps/index.html', part:'apps'},
  {t:'Learn', d:'Lessons and videos for kids and adults.', ic:'learn', href:'/kolibri/', off:true},
  {t:'My files', d:'Keep copies of IDs, insurance, photos and contacts. Open files on a USB drive too.', ic:'docs', href:'files/index.html', check:'files',
   dOffice:'Keep copies of IDs, insurance and photos. Write documents and spreadsheets; open Word and Excel files.'},   // with the office installed
