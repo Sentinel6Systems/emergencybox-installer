@@ -59,7 +59,9 @@ const fail = m => { $('frame').classList.add('hide'); $('msg').classList.remove(
     src = location.origin + u.pathname + u.search.replace(/<[^>]*>/g, '');
   } catch (e) { return fail('The office is not answering. Restart the box and try again.'); }
   const sep = /[?&]$/.test(src) ? '' : (src.includes('?') ? '&' : '?');
-  $('go').action = src + sep + new URLSearchParams({WOPISrc: o.wopi, lang: navigator.language || 'en-US'});
+  // light or dark like the box page (the device's setting), not what the editor remembered last time
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  $('go').action = src + sep + new URLSearchParams({WOPISrc: o.wopi, lang: navigator.language || 'en-US', darkTheme: dark});
   $('tok').value = o.token; $('ttl').value = o.ttl;
   $('go').submit();
   // the box's colours in the editor: add them as soon as its page has a <head>, before it draws

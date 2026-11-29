@@ -2,7 +2,29 @@
    the editor's own page (same address, so it may). Collabora picks light or dark itself (the
    device's setting, or its View menu) and marks dark with data-theme="dark"; both get the box's
    colours. html:root outranks Collabora's own :root and [data-theme='dark'] rules.
-   Colours are box.css's: bg, panel, panel2, ink, muted, line, sig, warn. The page itself stays paper. */
+   Colours are box.css's: bg, panel, panel2, ink, muted, line, sig, warn. The page itself stays paper.
+   Collabora's brand sheet adds --co-* colours, and --doc-type: the top bar and accent colour per
+   kind of file (blue documents, green spreadsheets); all of them become the box's green. */
+html [data-doctype],html body:not([data-doctype]) .backstage-view{--doc-type:79,107,31}
+html[data-theme='dark'] [data-doctype],html[data-theme='dark'] body:not([data-doctype]) .backstage-view{--doc-type:169,192,106}
+html:root{
+ --co-body-bg:#f8f7f2;--co-color-main-text:#1a1e1a;--co-color-text-lighter:#5d645b;
+ --co-color-background-light:#f8f7f2;--co-color-background-dark:#e3e2d9;--co-color-background-hover:#e3e2d9;
+ --co-color-border-dark:#a9a79b;--co-text-accent:#4f6b1f;--co-primary-element:#4f6b1f;--co-primary-elment-rgb:79,107,31;
+ --co-primary-element-light:#e4ead6;--co-color-bg-nb-tab:rgba(0,0,0,.15);--co-border-radius:0;
+ --co-settings-btn-primary:#4f6b1f;--co-settings-btn-light:#e4ead6;--co-settings-btn-light-text:#2f4012;
+ --co-settings-background:#f8f7f2;--co-settings-background-hover:#e3e2d9;--co-settings-border:#cfcdc2;
+ --color-calc-header-selected:#cfcdc2 !important;--color-calc-header-hover:#c5d3a3 !important;--color-text-calc-header-selected:#2f4012 !important;--column-row-highlight:#c5d3a3 !important;
+}
+html:root[data-theme='dark']{
+ --co-body-bg:#151a16;--co-color-main-text:#e4e6df;--co-color-text-lighter:#8e978c;
+ --co-color-background-light:#1b211c;--co-color-background-dark:#0e110f;--co-color-background-hover:#1b211c;
+ --co-color-border-dark:#0e110f;--co-text-accent:#a9c06a;--co-primary-element:#a9c06a;--co-primary-elment-rgb:169,192,106;
+ --co-primary-element-light:#3b4a24;--co-color-bg-nb-tab:rgba(255,255,255,.06);
+ --co-settings-btn-primary:#a9c06a;--co-settings-btn-light:#232c1d;--co-settings-btn-light-text:#cfdf9e;
+ --co-settings-background:#151a16;--co-settings-background-hover:#1b211c;--co-settings-border:#283028;
+ --color-calc-header-selected:#283028 !important;--color-calc-header-hover:#3b4a24 !important;--color-text-calc-header-selected:#e4e6df !important;--column-row-highlight:#3b4a24 !important;
+}
 html:root{
  --color-main-background:#f8f7f2;--color-background-lighter:#f8f7f2;--color-background-dark:#e3e2d9;
  --color-background-darker:#cfcdc2;--color-background-hover:#e3e2d9;--color-background-tabs-group:#e3e2d9;
