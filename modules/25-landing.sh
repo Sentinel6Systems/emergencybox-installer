@@ -7,8 +7,6 @@ BACKUPS=/var/lib/emergencybox/page-backups
 
 say "Landing page"
 NEW="$(mktemp -d)"
-# box.css?v=<checksum of the stylesheets>: browsers fetch the new ones after an update instead of cached ones
-export CSS_VERSION="$(cat "$HERE"/files/www/box/assets/*.css | sha256sum | cut -c1-10)"
 render_tree "$HERE/files/www/box" "$NEW"
 if [ -d "$WEB" ] && diff -rq "$NEW" "$WEB" >/dev/null 2>&1; then
   ok "pages in $WEB already up to date"

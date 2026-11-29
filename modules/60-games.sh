@@ -10,7 +10,11 @@ SYSTEMS="snes segaMD nes gb gbc gba segaMS segaGG"   # folder name = EmulatorJS 
 EJS_URL="https://github.com/EmulatorJS/EmulatorJS/releases/download/v$EMULATORJS_VERSION/$EMULATORJS_VERSION.7z"
 
 install -d -m 755 "$WEBG"
-for f in index.html play.html; do install_if_changed "$HERE/files/games/$f" "$WEBG/$f" || true; done
+# the pages use the box's own stylesheet (/box/assets, from the landing part)
+for f in index.html play.html; do
+  T="$(mktemp)"; render "$HERE/files/games/$f" "$T"; chmod 644 "$T"
+  install_if_changed "$T" "$WEBG/$f" || true; rm -f "$T"
+done
 content_folder "$CONTENT_DIR/games"; content_folder "$ROMS"
 for s in $SYSTEMS; do content_folder "$ROMS/$s"; done
 ok "pages in $WEBG; ROM folders ($SYSTEMS) in $ROMS"

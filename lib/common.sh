@@ -38,6 +38,8 @@ load_config() {
   export ADDRESS="$HOSTNAME.$DOMAIN"
   export HOTSPOT_NET="${HOTSPOT_IP%.*}"       # first three parts, for the DHCP range
   export BOX_NAME_UPPER="${BOX_NAME^^}"
+  # box.css?v=<checksum of the stylesheets>: browsers fetch the new ones after an update instead of cached ones
+  CSS_VERSION="$(cat "$dir"/files/www/box/assets/*.css | sha256sum | cut -c1-10)"; export CSS_VERSION
   export MAP_PRINT_ZOOM=$((MAP_ZOOM + 1))
   export OWNER="${SUDO_USER:-$(id -un)}"
   [ "$OWNER" = root ] && OWNER="$(stat -c %U "$dir")"
