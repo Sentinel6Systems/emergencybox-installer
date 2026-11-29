@@ -9,6 +9,9 @@
 <style>
 /* page-only parts; shared look comes from box.css */
 .how{margin:-4px 0 12px;max-width:80ch}
+.how ul{margin:4px 0 0;padding-left:20px}
+.how li{margin:3px 0}
+.how .mono{color:var(--ink);overflow-wrap:anywhere}
 .apps{display:grid;gap:10px}
 .app{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;background:var(--panel);border:1px solid var(--line);padding:12px 14px}
 .app .ic{width:42px;height:42px;border:1px solid var(--line);display:grid;place-items:center;color:var(--sig);grid-row:span 2}
@@ -59,8 +62,19 @@ const svg = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const HOW = {
   android: 'Tap Download, then open the file. The first time, Android asks to allow installs from your browser: allow it, then install.',
   windows: 'Download, then open the file. If Windows SmartScreen warns, choose More info, then Run anyway (only for apps you trust).',
-  linux: '.deb: <span class="mono">sudo apt install ./file.deb</span> · .AppImage: make it executable, then run it · .flatpak: <span class="mono">flatpak install file.flatpak</span>',
+  linux: 'Download, then use the one line below that matches the end of the file’s name:',
 };
+// Linux: one way per kind of file; the page lists only the kinds that are there
+const LINUX = [
+  [/\.deb$/i, '.deb (Ubuntu, Mint, Debian): open it with the Software Manager, or run <span class="mono">sudo apt install ./name.deb</span>'],
+  [/\.rpm$/i, '.rpm (Fedora): open it, or run <span class="mono">sudo dnf install ./name.rpm</span>'],
+  [/\.appimage$/i, '.AppImage (any Linux): right-click it, Properties, allow it to run as a program; then open it'],
+  [/\.flatpak$/i, '.flatpak: run <span class="mono">flatpak install ./name.flatpak</span>'],
+  [/deb\.tar\.gz$/i, '.deb packages in a .tar.gz (LibreOffice): unpack it, then in that same folder run <span class="mono">sudo apt install ./*/DEBS/*.deb</span>'],
+  [/rpm\.tar\.gz$/i, '.rpm packages in a .tar.gz (LibreOffice): unpack it, then in that same folder run <span class="mono">sudo dnf install ./*/RPMS/*.rpm</span>'],
+];
+const howOf = s => s.id !== 'linux' ? esc(HOW[s.id] || '')
+  : HOW.linux + '<ul>' + LINUX.filter(([re]) => s.files.some(f => re.test(f.name))).map(([, t]) => `<li>${t}</li>`).join('') + '</ul>';
 // The visitor's own kind of device first
 const ua = navigator.userAgent, MINE = /Android/i.test(ua) ? 'android' : /Windows/i.test(ua) ? 'windows' : /Linux|X11/i.test(ua) ? 'linux' : '';
 
@@ -91,7 +105,7 @@ async function load() {
   const secs = (await r.json()).sections.sort((a, b) => (b.id === MINE) - (a.id === MINE));
   $('list').innerHTML = secs.map(s => `<section>
     <div class="label mono"><b>${esc(s.name.toUpperCase())}</b>${s.id === MINE ? '<span class="you">THIS DEVICE</span>' : ''}${s.files.length}</div>
-    ${s.files.length ? `<p class="note how">${HOW[s.id] || ''}</p><div class="apps">${s.files.map(f => card(s.id, f)).join('')}</div>`
+    ${s.files.length ? `<div class="note how">${howOf(s)}</div><div class="apps">${s.files.map(f => card(s.id, f)).join('')}</div>`
       : '<p class="empty">Nothing here yet. The admin adds apps on the admin page (Content, Apps).</p>'}
   </section>`).join('');
 }
