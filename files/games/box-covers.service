@@ -1,0 +1,16 @@
+[Unit]
+Description=EmergencyBox: box art for new games (when there is internet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/emergencybox/covers.py {{CONTENT_DIR}}/games
+# only writes the covers folder
+ProtectSystem=strict
+ReadWritePaths={{CONTENT_DIR}}/games/covers
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=256M
+Nice=10

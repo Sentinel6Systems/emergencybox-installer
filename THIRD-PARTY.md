@@ -10,3 +10,5 @@ unchanged so the Books reader works offline:
 
 The installer downloads everything else from its own source when it runs (Debian packages,
 Jellyfin, Calibre-Web, Kiwix, EmulatorJS, fieldmap-server, Collabora Online); each keeps its own license.
+Game box art is fetched by each box from libretro-thumbnails; the pictures belong to the games'
+publishers and are not part of this repository.

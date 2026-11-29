@@ -9,14 +9,16 @@
 <style>
 /* page-only parts; shared look comes from box.css */
 .games{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
-.gm{position:relative;display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);padding:12px 14px;min-height:56px;transition:border-color .15s,background .15s}
+.gm{position:relative;display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);padding:8px 12px 8px 8px;min-height:74px;transition:border-color .15s,background .15s}
 .gm::before,.gm::after{content:"";position:absolute;width:10px;height:10px;border-color:var(--sig);border-style:solid;opacity:0;transition:opacity .15s}
 .gm::before{top:-1px;left:-1px;border-width:2px 0 0 2px}
 .gm::after{bottom:-1px;right:-1px;border-width:0 2px 2px 0}
 .gm:hover,.gm:focus-visible{border-color:color-mix(in srgb,var(--sig) 55%,var(--line));background:var(--panel2)}
 .gm:hover::before,.gm:hover::after,.gm:focus-visible::before,.gm:focus-visible::after{opacity:1}
-.gm svg{width:20px;height:20px;flex:none;color:var(--sig)}
-.gm span{flex:1;line-height:1.3}
+.art{width:56px;height:56px;flex:none;display:grid;place-items:center}
+.art img{max-width:100%;max-height:100%;display:block}
+.art svg{width:22px;height:22px;color:var(--sig)}
+.gm>span:last-child{flex:1;line-height:1.3}
 .gm small{display:block;color:var(--muted);font-size:12.5px}
 .label b{color:var(--ink);font-weight:600}
 .search{margin-bottom:6px}
@@ -54,7 +56,9 @@ const SYSTEMS = {
   gb: 'Game Boy', gbc: 'Game Boy Color', gba: 'Game Boy Advance',
   segaMS: 'Sega Master System', segaGG: 'Sega Game Gear', n64: 'Nintendo 64', psx: 'PlayStation'
 };
-const ROMS = '/games/roms/';
+const ROMS = '/games/roms/', COVERS = '/games/covers/';
+const IMG = /\.(png|jpe?g|webp)$/i;
+const list = async url => { const r = await fetch(url); return r.ok ? r.json() : []; };   // no folder yet = nothing
 const PAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 6h10a5 5 0 0 1 4.9 6l-.8 4a3 3 0 0 1-5.3 1.3L14 15h-4l-1.8 2.3A3 3 0 0 1 2.9 16l-.8-4A5 5 0 0 1 7 6z"/><path d="M6.5 11h3M8 9.5v3"/><path d="M15.5 10.5h.01M17.5 12.5h.01"/></svg>';
 // "Contra - Hard Corps (USA, Korea) (En)" -> name "Contra - Hard Corps", detail "USA, Korea · En"
 const split = f => { const n = f.replace(/\.[^.]+$/, '').replace(/_+/g, ' '), m = n.match(/^(.*?)\s*((?:\([^)]*\)\s*)+)$/);
@@ -65,15 +69,21 @@ async function load() {
   dirs.sort((a, b) => (SYSTEMS[a.name] || a.name).localeCompare(SYSTEMS[b.name] || b.name));
   let html = '';
   for (const d of dirs) {
-    const files = (await (await fetch(ROMS + encodeURIComponent(d.name) + '/')).json())
-      .filter(e => e.type === 'file' && !e.name.startsWith('.'))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const sys = encodeURIComponent(d.name) + '/';
+    const [all, got] = await Promise.all([list(ROMS + sys), list(COVERS + sys)]);
+    const ents = all.filter(e => e.type === 'file' && !e.name.startsWith('.'));
+    // a game's cover: the owner's picture with the same name next to it, else the downloaded one
+    const art = new Map();
+    for (const e of got) if (e.type === 'file' && e.name.endsWith('.jpg')) art.set(e.name.slice(0, -4), COVERS + sys + encodeURIComponent(e.name));
+    for (const e of ents) if (IMG.test(e.name)) art.set(e.name.replace(/\.[^.]+$/, ''), ROMS + sys + encodeURIComponent(e.name));
+    const files = ents.filter(e => !IMG.test(e.name)).sort((a, b) => a.name.localeCompare(b.name));
     if (!files.length) continue;
     html += `<section class="sys"><div class="label mono"><b>${esc((SYSTEMS[d.name] || d.name).toUpperCase())}</b>${files.length}</div><div class="games">`;
     for (const f of files) {
       const [name, detail] = split(f.name);
       const href = 'play.html?' + new URLSearchParams({core: d.name, rom: f.name});
-      html += `<a class="gm" href="${esc(href)}">${PAD}<span>${esc(name)}${detail ? `<small>${esc(detail)}</small>` : ''}</span></a>`;
+      const pic = art.get(f.name.replace(/\.[^.]+$/, ''));
+      html += `<a class="gm" href="${esc(href)}"><span class="art">${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : PAD}</span><span>${esc(name)}${detail ? `<small>${esc(detail)}</small>` : ''}</span></a>`;
     }
     html += '</div></section>';
   }

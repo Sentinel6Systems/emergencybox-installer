@@ -1,0 +1,10 @@
+[Unit]
+Description=EmergencyBox: look for box art for new games 5 minutes after boot, then every hour
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

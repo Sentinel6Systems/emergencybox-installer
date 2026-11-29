@@ -343,8 +343,9 @@ CONTENT_OF = {
     # absolute: os.path.join keeps it. fieldmap-server's empty placeholders (a few KB) don't count.
     "maps": (MAPS, (".mbtiles", ".pmtiles"), 1 << 20),
     "movies": ("media", (".mp4", ".mkv", ".m4v", ".webm", ".avi", ".mov")),
-    "games": ("games/roms", None),
+    "games": ("games/roms", None),          # any file but a picture: those are box art
 }
+PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 _parts = {"t": 0, "v": None}
 
 
@@ -361,6 +362,7 @@ def _count(sub, ends, min_bytes=0, limit=5000):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d != "lost+found"]
         for f in files:
             if not f.startswith(".") and (ends is None or f.lower().endswith(ends)) \
+                    and not (ends is None and f.lower().endswith(PICTURES)) \
                     and (not min_bytes or _big_enough(os.path.join(root, f), min_bytes)):
                 n += 1
                 if n >= limit:

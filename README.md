@@ -49,7 +49,7 @@ over SSH. No sudo is needed to copy into these folders:
 |---|---|
 | Library (`.zim` files from library.kiwix.org) | `/srv/box/content/zims/` (picked up by itself) |
 | Movies and shows | One folder per movie or show: `/srv/box/content/media/<library>/<Title>/` (see below) |
-| Game ROMs | `/srv/box/content/games/roms/<system>/` |
+| Game ROMs | `/srv/box/content/games/roms/<system>/` (box art: see below) |
 | Books | Sign in to Calibre-Web (`/books/`) as admin and use Upload |
 | Maps for your area | Build them on the Map Builder (`http://box.lan/mapadmin/`; tick Include World Overview), or copy `.mbtiles` files into `/opt/fieldmap-server/data/` and run `sudo ./install.sh maps` |
 
@@ -60,6 +60,12 @@ The admin page does this naming for you. A show keeps its episodes' names in the
 movie in an empty library: Jellyfin only watches a library after a scan has found something in
 it. The admin page starts that scan by itself; after copying over SSH, start it from Jellyfin's
 dashboard (Libraries, Scan All Libraries).
+
+Games get small box art by themselves: when the box has internet it fetches a cover for each new
+game from the libretro-thumbnails collection on GitHub (within the hour, or at once with
+`sudo ./install.sh games`). That works when the ROM has its usual No-Intro name, like
+`Aladdin (USA).md`. For any other game, put a picture with the same name next to it
+(`Aladdin (USA).png`, also `.jpg` or `.webp`); your own picture always wins.
 
 For example, from another computer:
 
