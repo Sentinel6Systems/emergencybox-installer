@@ -49,6 +49,9 @@
 .fdin>:last-child,.fdin>.fd:last-child>summary{border-bottom:0}
 .job{border:1px solid var(--sig);background:var(--panel2);padding:12px 14px;margin:16px 0}
 .job.err{border-color:var(--warn)}
+.job .jh{display:flex;align-items:center;gap:12px}.job .jh b{flex:1}
+.job .jh button{font:inherit;font-size:13px;min-height:34px;padding:0 12px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.job .jh button:hover{border-color:var(--sig);color:var(--sig)}
 .job pre{max-height:200px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:8px 0 0;color:var(--muted)}
 .msg{font-size:14.5px;margin:10px 0 0}.msg.err{color:var(--warn)}.msg.ok{color:var(--sig)}
 .login{max-width:420px;margin:40px auto}
@@ -80,7 +83,7 @@
   <p class="lede">Change the Wi-Fi, passwords and battery time, add your own content, and back up My files.</p>
  </section>
 
- <div class="job hide" id="job"><b id="jobT"></b><pre id="jobLog"></pre></div>
+ <div class="job hide" id="job"><div class="jh"><b id="jobT"></b><button type="button" id="jobX" class="hide">Close</button></div><pre id="jobLog"></pre></div>
 
  <section class="sec" id="sWifi">
   <h2>Wi-Fi</h2>
@@ -273,7 +276,8 @@ function renderContent() {
     return (C.groups.length > 1 ? `<p class="note" style="margin:12px 0 0"><b>${esc(g.name)}</b> · ${g.files.length} file${g.files.length === 1 ? '' : 's'}${nl ? ` · <span style="color:var(--warn)">${nl} not in a folder: delete and add again</span>` : ''}</p>` : '') +
       `<div class="files">${rows || '<p class="empty">Nothing here yet.</p>'}</div>`;
   }).join('');
-  $('cBody').innerHTML = `<p class="note">${esc(K.n)}</p>${pick}<button class="btn sig" id="bUp" type="button">＋ Add files</button>${groups}`;
+  $('cBody').innerHTML = `<p class="note">${esc(K.n)}</p>${pick}<button class="btn sig" id="bUp" type="button">＋ Add files</button>${groups}${tab === 'apps' ? '<div id="cAbout"></div>' : ''}`;
+  if (tab === 'apps') loadAbout();
   $('bUp').onclick = () => { $('fin').accept = {library:'.zim', maps:'.mbtiles', movies:'video/*,.mkv,.srt,.vtt,.ass,.jpg,.jpeg,.png',
     apps:{android:'.apk', windows:'.exe,.msi,.msix,.appx,.zip', linux:'.deb,.rpm,.appimage,.AppImage,.flatpak,.whl,.gz,.xz,.zip'}[tab === 'apps' ? $('cSub').value : '']}[tab] || ''; $('fin').click(); };
   if (tab === 'apps') $('cSub').onchange = () => { appFor = $('cSub').value; };
@@ -288,6 +292,27 @@ function renderContent() {
     if (!await confirmDlg('Delete this folder?', `${b.dataset.dir}: ${c} file${c === 1 ? '' : 's'} and everything else inside it. This can't be undone.`, 'Delete')) return;
     try { const d = await api('delete', {kind:tab, sub:b.dataset.g, name:b.dataset.dir, folder:true}); toastUp(d.message || 'Deleted.'); load(); }
     catch (err) { toastUp(err.message, true); } });
+}
+// Apps: one line under each app's name in the App store. The box has its own for common apps
+// (shown faint); the owner's line wins. One per app name, so Brave for Android, Windows and Linux share it.
+async function loadAbout() {
+  const el = $('cAbout');
+  let d;
+  try { d = await (await fetch('/api/apps', {cache: 'no-store'})).json(); } catch (e) { return; }
+  const one = new Map();
+  d.sections.forEach(s => s.files.forEach(f => { const k = f.app.toLowerCase(); if (!one.has(k)) one.set(k, f); }));
+  if (!one.size) return;
+  const rows = [...one.values()].sort((a, b) => a.app.localeCompare(b.app));
+  el.innerHTML = `<p class="note" style="margin:18px 0 4px"><b>Descriptions</b></p>
+    <p class="note">One line under each app’s name in the App store, so people know what it is. Left empty, the App store shows the box’s own line (the faint text), if it has one.</p>
+    ${rows.map((f, i) => `<div class="f"><label for="ab${i}">${esc(f.app.toUpperCase())}</label><input id="ab${i}" data-app="${esc(f.app)}" maxlength="140" autocomplete="off"
+      value="${f.about_from === 'owner' ? esc(f.about) : ''}" placeholder="${f.about_from === 'box' ? esc(f.about) : 'No description yet'}"></div>`).join('')}
+    <button class="btn sig" id="bAbout" type="button">Save descriptions</button><p class="msg" id="aMsg"></p>`;
+  $('bAbout').onclick = async () => {
+    const about = {};
+    el.querySelectorAll('input[data-app]').forEach(i => about[i.dataset.app] = i.value.trim());
+    try { const r = await api('app-about', {about}); msg($('aMsg'), r.message, true); }
+    catch (err) { msg($('aMsg'), err.message); } };
 }
 function toastUp(t, bad) { const u = document.createElement('div'); u.className = 'up' + (bad ? ' err' : ''); u.innerHTML = `<div><span>${esc(t)}</span></div>`; $('ups').prepend(u); setTimeout(() => u.remove(), 8000); }
 
@@ -410,8 +435,10 @@ function renderJob(j) {
   $('job').classList.remove('hide'); $('job').classList.toggle('err', !j.running && !j.ok);
   $('jobT').textContent = j.name + (j.running ? ' …' : j.ok ? ': done' : ': stopped with a problem');
   $('jobLog').textContent = j.log.trim().split('\n').slice(-30).join('\n');
+  $('jobX').classList.toggle('hide', j.running);
   if (j.running) poll();
 }
+$('jobX').onclick = async () => { try { await api('job-close', {}); $('job').classList.add('hide'); } catch (err) { toastUp(err.message, true); } };
 function poll() {
   if (polling) return;
   polling = setInterval(async () => {

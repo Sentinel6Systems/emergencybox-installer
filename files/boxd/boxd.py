@@ -396,6 +396,37 @@ APP_SECTIONS = (
     ("windows", "Windows", (".exe", ".msi", ".msix", ".appx", ".zip")),
     ("linux", "Linux", (".deb", ".rpm", ".appimage", ".flatpak", ".whl", ".tar.gz", ".tar.xz", ".zip")),
 )
+# One line about each app, by its name as the App store shows it (lower case). A name that starts
+# with a key followed by a space matches too ("meshtastic desktop"). The owner's own lines
+# (admin page, kept in apps/.about.json) win over these.
+APP_ABOUT = {
+    "7-zip": "Opens and makes .zip, .7z and other compressed files.",
+    "audacity": "Records and edits sound.",
+    "brave": "Web browser that blocks ads and trackers.",
+    "chirp": "Sets up the channels of handheld and mobile radios from a computer.",
+    "chrome": "Google's web browser.",
+    "firefox": "Web browser from Mozilla.",
+    "fieldmap": "Offline maps for this box: see where everyone is, share points and send messages.",
+    "freecad": "3D design (CAD): draw parts and models to build or 3D print.",
+    "gimp": "Edits photos and pictures.",
+    "inkscape": "Draws diagrams, logos and other vector pictures.",
+    "jellyfin": "Watches the box's movies and shows in an app instead of the browser.",
+    "keepassxc": "Keeps your passwords in one locked file.",
+    "kiwix": "Reads offline libraries like Wikipedia without the internet.",
+    "libreoffice": "Office suite: documents, spreadsheets and slides; opens Word and Excel files.",
+    "meshtastic": "Text messages and locations over Meshtastic radios, with no phone network or internet.",
+    "notepad++": "Text and code editor for Windows.",
+    "obs studio": "Records or streams your screen and camera.",
+    "organic maps": "Offline maps and directions on the phone.",
+    "osmand": "Offline maps and directions on the phone.",
+    "qgis": "Makes and reads maps and geographic data (GIS).",
+    "signal": "Private messages and calls (needs the internet).",
+    "thunderbird": "Email program for the computer.",
+    "ultimaker cura": "Turns 3D models into print files for a 3D printer.",
+    "cura": "Turns 3D models into print files for a 3D printer.",
+    "vlc": "Plays almost any video or music file.",
+}
+APP_ABOUT_FILE = ".about.json"     # in CONTENT/apps; written by boxadmin
 APP_SUMS = os.path.join(STATE_DIR, "app-sums.json")
 _sums = {"v": None}          # "section/file" -> [size, mtime_ns, sha256]
 _sum_lock = threading.Lock()
@@ -441,8 +472,32 @@ def sum_worker():
                 pass
 
 
+def app_name(file):
+    """'Meshtastic-Desktop-2.8.5-x86_64.AppImage' -> 'Meshtastic Desktop', the same as the page's parse()."""
+    base = re.sub(r"\.(tar\.gz|tar\.xz|[^.]+)$", "", file, flags=re.I)
+    m = re.match(r"^(.*?)[\s._-]+v?(\d+(?:\.\d+)+[a-z0-9]*)(?:[\s._-]+(.*))?$", base, re.I)
+    name = m.group(1) if m and m.group(1) else base
+    return re.sub(r"\s*-\s*", " ", name.replace("_", " ")).strip()
+
+
+def app_about(name, own):
+    """(line, where it came from): the owner's own, else the box's built-in one, else ("", None)."""
+    k = name.lower()
+    if own.get(k):
+        return own[k], "owner"
+    for key in sorted(APP_ABOUT, key=len, reverse=True):
+        if k == key or k.startswith(key + " "):
+            return APP_ABOUT[key], "box"
+    return "", None
+
+
 def apps():
     out, seen = [], set()
+    try:
+        with open(os.path.join(CONTENT, "apps", APP_ABOUT_FILE)) as f:
+            own = {str(k).lower(): str(v) for k, v in json.load(f).items()}
+    except (OSError, ValueError, AttributeError):
+        own = {}
     with _sum_lock:
         sums = _sums_load()
         for sid, label, ends in APP_SECTIONS:
@@ -463,7 +518,10 @@ def apps():
                 if sha is None and not any(q[0] == key for q in _sum_queue):
                     _sum_queue.append((key, p, st.st_size, st.st_mtime_ns))
                     _sum_wake.set()
-                files.append({"name": n, "size": st.st_size, "mtime": int(st.st_mtime), "sha256": sha})
+                app = app_name(n)
+                about, src = app_about(app, own)
+                files.append({"name": n, "app": app, "about": about, "about_from": src,
+                              "size": st.st_size, "mtime": int(st.st_mtime), "sha256": sha})
             out.append({"id": sid, "name": label, "files": files})
         for k in [k for k in sums if k not in seen]:
             del sums[k]

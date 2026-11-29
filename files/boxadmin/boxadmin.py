@@ -839,9 +839,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.passwords(b)
             if path == "/api/admin/battery":
                 return self.battery(b)
+            if path == "/api/admin/app-about":
+                return self.app_about(b)
             if path == "/api/admin/upload-check":
                 _, name = upload_target(b.get("kind", ""), b.get("sub", ""), b.get("name", ""), int(b.get("size") or 0))
                 return self.send(200, {"ok": True, "name": name})
+            if path == "/api/admin/job-close":         # the owner closed a finished job's box
+                if job_busy():
+                    raise ApiError(409, "It's still running.")
+                shutil.rmtree(JOBDIR, ignore_errors=True)
+                return self.send(200, {"ok": True})
             if path == "/api/admin/delete":
                 return self.delete(b)
             if path == "/api/admin/backup":
@@ -891,6 +898,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         start_job("Applying the new Wi-Fi settings", installer("network", "portal", "landing"))
         log(f"wifi changed to {ssid}")
         self.send(200, {"ok": True, "message": f'The Wi-Fi restarts in a few seconds as "{ssid}". Join it with the new password, then open the box again.'})
+
+    def app_about(self, b):
+        """The owner's one-line descriptions for the App store, by app name; empty = the box's own line."""
+        about = b.get("about")
+        if not isinstance(about, dict) or not 0 < len(about) <= 500:
+            raise ApiError(400, "Nothing to save.")
+        p = os.path.join(CONTENT_RW, "apps", ".about.json")     # boxd reads it
+        try:
+            with open(p) as f:
+                own = json.load(f)
+            if not isinstance(own, dict):
+                own = {}
+        except (OSError, ValueError):
+            own = {}
+        for name, text in about.items():
+            if not isinstance(text, str) or not NAME_OK.match(name):
+                raise ApiError(400, "Nothing to save.")
+            text = " ".join(text.split())
+            if len(text) > 140:
+                raise ApiError(400, f"{name}: keep it to one line, 140 letters or fewer.")
+            if text:
+                own[name.lower()] = text
+            else:
+                own.pop(name.lower(), None)
+        try:
+            with open(p + ".tmp", "w") as f:
+                json.dump(own, f, indent=1, sort_keys=True)
+            os.chmod(p + ".tmp", 0o644)
+            os.replace(p + ".tmp", p)
+        except OSError:
+            raise ApiError(409, "The App store isn't installed.")
+        log(f"app descriptions saved ({len(own)} of the owner's own)")
+        self.send(200, {"ok": True, "message": "Saved. The App store shows them now."})
 
     def battery(self, b):
         board, m, p = b.get("board"), b.get("minutes"), b.get("pct")
