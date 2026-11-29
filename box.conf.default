@@ -53,6 +53,12 @@ JELLYFIN_LIBRARIES="movies:Movies shows:Shows kids:Kids documentaries:Documentar
 # A downloaded EmulatorJS .7z to use instead of downloading it (offline installs). Empty = download.
 EMULATORJS_ARCHIVE=""
 
+# --- Office (Collabora Online) ----------------------------------------------
+# Spell check languages, two-letter codes with spaces between, e.g. "en es de" (about 25 MB each,
+# German 85 MB). Also: ar bg ca cs da el eo fr gl he hr hu id is it ko lo lt nl no oc pl pt-br
+# pt-pt ro ru sk sl sq sv tr uk vi. "en" covers US, UK, Canada, Australia and more.
+OFFICE_DICTIONARIES="en"
+
 # --- Raspberry Pi only ------------------------------------------------------
 # PiSugar battery board: splus (PiSugar S Plus), 3 (PiSugar 3 or 3 Plus), no, or "auto" (finds an
 # S Plus on wall power, and a PiSugar 3 only when I2C is already on). Or pick it on the admin page.

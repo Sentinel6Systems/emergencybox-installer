@@ -550,9 +550,10 @@ def _write_atomic(p, data):
 # ---------- office (Collabora Online through WOPI) ----------
 
 def office_ready():
-    """Collabora answers (checked at most every 20 s): My files offers documents only then."""
+    """Collabora answers: My files offers documents only then. A yes holds for 20 s; a no is
+    checked again every time, so the office shows up as soon as Collabora has (re)started."""
     now = time.monotonic()
-    if now - _cool["t"] > 20:
+    if not _cool["v"] or now - _cool["t"] > 20:
         try:
             with urllib.request.urlopen(COOL + "/hosting/capabilities", timeout=2) as r:
                 ok = r.status == 200

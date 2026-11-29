@@ -97,6 +97,7 @@ check_config() {
   local priv='^(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$'
   [[ $HOTSPOT_IP =~ $priv ]] || bad+=" HOTSPOT_IP(auto, or a private address)"
   [[ -z $HOTSPOT_IF || $HOTSPOT_IF =~ ^[a-z0-9]+$ ]] || bad+=" HOTSPOT_IF"
+  [[ $OFFICE_DICTIONARIES =~ ^[a-z\ -]*$ ]] || bad+=" OFFICE_DICTIONARIES(codes like en es de)"
   [[ $FIELDMAP_BRANCH =~ ^[A-Za-z0-9._/-]+$ && $FIELDMAP_BRANCH != -* ]] || bad+=" FIELDMAP_BRANCH"
   for v in "$WIFI_PASSWORD" "$ADMIN_PASSWORD" "$USER_PASSWORD"; do
     case "$v" in *[\'\"\\\`\$\<\>\&]*) bad+=" (passwords can't contain ' \" \\ \` \$ < > &)"; break ;; esac

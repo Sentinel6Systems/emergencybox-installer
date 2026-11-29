@@ -40,6 +40,18 @@ SRC
 fi
 CV="$(dpkg-query -W -f='${Version}' coolwsd)"
 case "$CV" in "$COLLABORA_SERIES".*) ;; *) die "Collabora $CV is installed, but versions.lock allows $COLLABORA_SERIES.x" ;; esac
+# Spell check: Collabora's own dictionary packages, the exact version of the installed office
+changed=no; dicts=no
+OV="$(dpkg-query -W -f='${Version}' collaboraoffice)"
+for l in $OFFICE_DICTIONARIES; do
+  p="collaboraoffice-dict-$l"
+  dpkg -s "$p" >/dev/null 2>&1 && continue
+  apt-cache show "$p=$OV" >/dev/null 2>&1 || { apt_get update -q >/var/log/emergencybox-apt.log 2>&1 || true; }
+  apt-cache show "$p=$OV" >/dev/null 2>&1 || die "No spell check for '$l' (no $p $OV); check OFFICE_DICTIONARIES in box.conf"
+  apt_install "$p=$OV" || die "Couldn't install $p"
+  dicts=yes
+done
+[ -n "$OFFICE_DICTIONARIES" ] && ok "spell check: $OFFICE_DICTIONARIES"
 # coolwsd needs exactly its own office packages: hold them all together
 # (only installed ones: dpkg also knows every package of the repository it has merely seen)
 mapfile -t COOL_PKGS < <(dpkg-query -W -f='${db:Status-Abbrev}|${Package}\n' coolwsd code-brand 'collaboraoffice*' 2>/dev/null \
@@ -49,7 +61,6 @@ ok "Collabora Online $CV, held with its ${#COOL_PKGS[@]} packages (no surprise u
 
 # Settings: plain HTTP behind the box's nginx, only on 127.0.0.1, files only from boxfiles,
 # nothing that calls out to the internet, small on memory.
-changed=no
 rc=0; python3 "$HERE/files/office/cool-config.py" /etc/coolwsd/coolwsd.xml || rc=$?
 case "$rc" in 0) changed=yes ;; 3) ;; *) die "Couldn't write Collabora's settings (above)" ;; esac
 [ "$changed" = yes ] && ok "settings written to /etc/coolwsd/coolwsd.xml" || ok "settings in /etc/coolwsd/coolwsd.xml unchanged"
@@ -59,7 +70,7 @@ printf '# EmergencyBox\n[Service]\nRestart=on-failure\nRestartSec=5\nMemoryHigh=
 install_if_changed "$U" /etc/systemd/system/coolwsd.service.d/emergencybox.conf && { changed=yes; systemctl daemon-reload; }
 rm -f "$U"
 systemctl enable -q coolwsd
-if [ "$changed" = yes ] || ! systemctl is-active --quiet coolwsd; then systemctl restart coolwsd; fi
+if [ "$changed" = yes ] || [ "$dicts" = yes ] || ! systemctl is-active --quiet coolwsd; then systemctl restart coolwsd; fi
 info "waiting for Collabora to start (up to 2 minutes on a Pi)..."
 for _ in $(seq 60); do curl -s -o /dev/null -m 3 http://127.0.0.1:9980/hosting/discovery && break; sleep 2; done
 curl -s -o /dev/null -m 5 http://127.0.0.1:9980/hosting/discovery || { journalctl -u coolwsd -n 30 --no-pager; die "Collabora didn't answer on 127.0.0.1:9980"; }

@@ -109,7 +109,8 @@ again by itself when wall power returns.
   document / New spreadsheet there. It saves in ODF (`.odt`, `.ods`). A Word or Excel file
   (`.doc`, `.docx`, `.rtf`, `.xls`, `.xlsx`) opens as an ODF copy next to it; the original stays
   as it was. It needs 2 GB of memory or more and about 2 GB of disk; one open document takes
-  200-400 MB on a Pi. The CODE edition allows up to 10 documents open at once.
+  200-400 MB on a Pi. The CODE edition allows up to 10 documents open at once. Spell check is
+  English; add other languages with `OFFICE_DICTIONARIES` in box.conf (e.g. `"en es"`).
 - **Notes and Calendar** (`notes` part): one shared board for everyone on the box's Wi-Fi, no
   sign-in. Notes, checklists (tick items right on the card) and a month calendar with repeating
   events. It is kept in My files (hidden folder `.board`), so the admin page's backup to USB
