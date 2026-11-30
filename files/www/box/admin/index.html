@@ -52,6 +52,8 @@
 .job .jh{display:flex;align-items:center;gap:12px}.job .jh b{flex:1}
 .job .jh button{font:inherit;font-size:13px;min-height:34px;padding:0 12px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
 .job .jh button:hover{border-color:var(--sig);color:var(--sig)}
+.glog{max-height:260px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:8px 0 0;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.gev{margin:8px 0 0;padding-left:20px;font-size:14.5px}.gev li{margin:4px 0}.gev small{color:var(--muted)}
 .job pre{max-height:200px;overflow:auto;font-size:12.5px;white-space:pre-wrap;margin:8px 0 0;color:var(--muted)}
 .msg{font-size:14.5px;margin:10px 0 0}.msg.err{color:var(--warn)}.msg.ok{color:var(--sig)}
 .login{max-width:420px;margin:40px auto}
@@ -145,6 +147,16 @@
   <div id="bBody"></div>
   <p class="msg" id="bMsg"></p>
  </section>
+
+ <section class="sec" id="sGuard">
+  <h2>Self repair</h2>
+  <p class="note">A guard dog checks the box’s drive every 15 seconds. If the drive stops answering for 2 minutes,
+   it restarts the box, which nearly always brings the drive back. To stop a restart loop it waits longer after each
+   restart: the box has to have been up 5, 10, 30, 60, then 120 minutes. More than 2 restarts in 12 hours put a warning
+   on the home page: check the drive’s cable and the power supply. The Pi’s hardware watchdog also restarts the box if the
+   system itself stops.</p>
+  <div id="gBody"><p class="empty">Loading…</p></div>
+ </section>
  <div style="height:40px"></div>
 </div>
 </main>
@@ -192,7 +204,20 @@ async function load() {
   if (!$('wName').value) { $('wName').value = d.settings.wifi_ssid; $('wPw').value = d.settings.wifi_password; }
   $('pUserName').textContent = d.settings.user_name;
   renderBattery(d.battery);
-  renderContent(); renderBackup(); renderJob(d.job);
+  renderContent(); renderBackup(); renderJob(d.job); renderGuard();
+}
+
+// ----- self repair (boxd's guard dog)
+async function renderGuard() {
+  let g;
+  try { g = await (await fetch('/api/guard', {cache: 'no-store'})).json(); }
+  catch (e) { $('gBody').innerHTML = '<p class="empty">The guard dog didn’t answer.</p>'; return; }
+  const when = t => new Date(t * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+  const now = g.failing_s != null ? `<p class="msg err">The drive has not answered for ${g.failing_s} s.</p>` : '';
+  const ev = g.events.length ? `<ul class="gev">${g.events.map(e => `<li><small class="mono">${esc(when(e.t))}</small> ${esc(e.text)}</li>`).join('')}</ul>`
+    : '<p class="note">No restarts or power cuts recorded.</p>';
+  $('gBody').innerHTML = `${now}<p class="note" style="margin:0"><b>${g.restarts_12h}</b> restart${g.restarts_12h === 1 ? '' : 's'} by itself in the last 12 hours.</p>${ev}
+    <details><summary class="note" style="cursor:pointer">Log (${esc(g.log_file)})</summary><pre class="glog mono">${esc(g.log.join('\n') || 'Empty.')}</pre></details>`;
 }
 
 // ----- sign in / out

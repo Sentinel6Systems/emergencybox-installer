@@ -3,7 +3,8 @@ Description=EmergencyBox landing-page helper (stats, restart, turn off)
 After=network.target
 
 [Service]
-# Runs as root so it can read Wi-Fi station counts and call poweroff/reboot.
+# Runs as root so it can read Wi-Fi station counts and call poweroff/reboot, and so its guard dog
+# can restart the box through /proc/sysrq-trigger when the drive stops answering.
 # It only listens on 127.0.0.1; nginx exposes /api/ to the hotspot.
 ExecStart=/usr/bin/python3 /opt/boxd/boxd.py
 Environment=BOXD_PORT=8181
@@ -14,6 +15,8 @@ Environment=BOXD_CONTENT={{CONTENT_DIR}}
 Environment=BOXD_MAPS={{FIELDMAP_DIR}}/data
 # Network history (24 hours and a week), saved every 5 minutes and when boxd stops
 StateDirectory=boxd
+# The guard dog's log: /var/log/emergencybox-guard/guard.log (also on the admin page)
+LogsDirectory=emergencybox-guard
 Environment=BOXD_STATE=/var/lib/boxd
 Restart=always
 RestartSec=3

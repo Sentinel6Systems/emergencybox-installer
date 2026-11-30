@@ -35,6 +35,7 @@
 
 <main class="wrap main">
  <div class="batt hide" id="batt" role="alert"></div>
+ <div class="batt hide" id="guardW" role="alert"></div>
  <section class="intro">
   <h1>Everything you need, stored on this box.</h1>
   <p class="lede">No internet required. Pick what you need below, or search the whole library.</p>
@@ -280,6 +281,12 @@ const battery = pw => {
     + (pw.shutdown_in_seconds != null ? ` It turns itself off in <b>${mins(pw.shutdown_in_seconds)}</b> to keep its data safe.`
       : pw.shutdown_at_pct != null ? ` It turns itself off at <b>${pw.shutdown_at_pct} %</b> to keep its data safe.` : '');
 };
+// Guard dog: a warning when the box had to restart itself more than twice in 12 hours
+const guardWarn = g => {
+  const w = $('guardW'), on = !!(g && g.warn);
+  w.classList.toggle('hide', !on);
+  if (on) w.innerHTML = `<b class="mono">RESTARTED ITSELF ${g.restarts_12h}× IN 12 H</b> The box had to restart itself, most likely because its drive stopped answering. Check the drive’s cable and the power supply. The log is on the admin page (Self repair).`;
+};
 const lvlPct = (p, w, h) => p >= h ? 'hot' : p >= w ? 'warm' : 'ok';
 const render = d => {
   cell('sCpu', `${Math.round(d.cpu_pct)}<small>%</small>`, d.cpu_pct, lvlPct(d.cpu_pct, 70, 90));
@@ -300,6 +307,7 @@ const render = d => {
   const pw = d.power || {}, wall = pw.source === 'external';
   const onWall = 'on wall power' + (pw.battery_pct != null ? ` · ${pw.battery_pct} %` : '');
   battery(pw);
+  guardWarn(d.guard);
   if (pw.source === 'battery') cell('sPwr', 'ON BATTERY', null, pw.undervolt_now ? 'hot' : 'warm',
     pw.undervolt_now ? 'low voltage' : pw.battery_pct != null ? `${pw.battery_pct} % left` : `for ${mins(pw.on_battery_seconds)}`);
   else if (pw.undervolt_now == null) cell('sPwr', wall ? 'OK' : '–', null, wall ? 'ok' : null, wall ? onWall : 'not available');

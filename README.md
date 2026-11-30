@@ -113,6 +113,27 @@ again by itself when wall power returns.
   and would look like battery, so `auto` leaves the watch off.
 - The PiSugar 3 needs no PiSugar software. If `pisugar-server` is installed too, both read the board.
 
+## Self repair
+
+The box is meant to run with nobody looking after it, so it fixes the common failures by itself:
+
+- **Services**: the self-check (`box-doctor`) runs 2 minutes after boot and every 15 minutes, and
+  restarts any service that is down.
+- **The drive**: if the USB drive drops out (a short power dip, or the USB link resets), whatever is
+  already in memory keeps running but nothing can read the drive: no pages, no Wi-Fi addresses, no
+  SSH. boxd's guard dog writes a small file every 15 seconds. When that fails or hangs for 2 minutes,
+  it restarts the box through the kernel (sysrq), which needs nothing from the drive, and the drive
+  is found again at boot.
+- **A hung system**: the Pi's hardware watchdog (systemd `RuntimeWatchdogSec=1min`) restarts the box
+  if the kernel or systemd stops, and forces a restart that hangs after 2 minutes.
+
+To stop a restart loop, the guard dog waits until the box has been up 5 minutes, and longer after
+each restart in the last 12 hours: 10, 30, 60, then 120 minutes. More than 2 restarts in 12 hours put
+a warning on the home page; check the drive's cable and the power supply. At each start the guard dog
+also records how the last run ended: a clean shutdown, its own restart, a restart without a clean
+shutdown, or a power cut. Its log is `/var/log/emergencybox-guard/guard.log`, also shown on the admin
+page (Self repair).
+
 ## Parts
 
 `sudo ./install.sh --list` shows them. One part at a time: `sudo ./install.sh library`.

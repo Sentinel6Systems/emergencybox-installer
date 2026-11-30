@@ -37,6 +37,21 @@ if [ "$changed" = yes ] || ! systemctl is-active --quiet boxd; then systemctl re
 systemctl is-active --quiet boxd && ok "boxd running on 127.0.0.1:8181 (hotspot $HOTSPOT_IF)" || die "boxd didn't start: journalctl -u boxd -n 30"
 nginx_snippet "$HERE/files/nginx/boxd-nginx.conf" boxd.conf
 
+say "Self repair (guard dog and hardware watchdog)"
+# boxd's guard dog restarts the box when its drive stops answering, with a cool-down so it can't loop.
+# The Pi's hardware watchdog restarts it when the kernel or systemd hangs, and forces a restart that hangs.
+if [ -e /dev/watchdog ]; then
+  T="$(mktemp)"; printf '[Manager]\nRuntimeWatchdogSec=1min\nRebootWatchdogSec=2min\n' > "$T"
+  install_if_changed "$T" /etc/systemd/system.conf.d/emergencybox-watchdog.conf && systemctl daemon-reexec; rm -f "$T"
+  w="$(systemctl show -p RuntimeWatchdogUSec --value)"
+  if [ -n "$w" ] && [ "$w" != 0 ] && [ "$w" != infinity ]; then ok "hardware watchdog on ($w; a restart that hangs is forced after 2 min)"
+  else warn "hardware watchdog: systemd says '$w'"; fi
+else
+  info "no hardware watchdog (/dev/watchdog): not a Pi?"
+fi
+s="$(curl -s -m 5 http://127.0.0.1:8181/api/guard || true)"
+grep -q '"restarts_12h"' <<< "$s" && ok "guard dog watching the drive; log: /var/log/emergencybox-guard/guard.log" || die "guard dog not answering: $s"
+
 say "Power source (PiSugar battery board)"
 # S Plus: GPIO 3 reads low on wall power, high on battery; I2C must stay off (it would take the pin).
 # PiSugar 3 / 3 Plus: talks over I2C (bus 1, 0x57), so I2C must be on. Neither says which it is: the

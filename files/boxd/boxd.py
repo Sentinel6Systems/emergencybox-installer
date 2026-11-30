@@ -9,6 +9,7 @@ GET  /api/parts     which parts of the box are installed, and how much content e
 GET  /api/doctor    the latest box-doctor result (self-check, every 15 minutes)
 GET  /api/power     power source (wall or PiSugar battery), battery shutdown countdown, Pi power flags
 GET  /api/network   connections (Ethernet, Wi-Fi, VPN) and their traffic: ?range=30s|5m|24h|1w
+GET  /api/guard     the guard dog: restarts it made or found, and its log
 
 Python standard library only. Listens on 127.0.0.1; nginx proxies /api/ to it.
 """
@@ -221,6 +222,7 @@ def stats():
         "uptime_s": int(up),
         "load1": round(load[0], 2),
         "power": power_status(),
+        "guard": guard.status(),
     }
 
 
@@ -935,6 +937,226 @@ def power_status():
     return {**(slow["throttled"] or {}), **power.status()}
 
 
+# ---------- guard dog: restart the box when its drive stops answering ----------
+# When the USB drive drops out, everything already in memory (this service, nginx) keeps running
+# but nothing can read or write the drive: no pages, no Wi-Fi addresses, no SSH, until someone pulls
+# the plug. The guard writes a small file every 15 s; when that fails or hangs for 2 minutes, it
+# restarts the box through the kernel (sysrq), which needs nothing from the drive. A cool-down stops
+# a restart loop: the box must have been up a while first, longer after each restart in the last
+# 12 hours. The Pi's hardware watchdog (systemd, set by the landing part) covers a hung kernel.
+GUARD_LOG = os.environ.get("BOXD_GUARD_LOG", "/var/log/emergencybox-guard/guard.log")
+GUARD_ALIVE = os.path.join(STATE_DIR, "guard-alive.json")       # the check itself: boot id + time; "clean" on a normal stop
+GUARD_TRIGGER = os.path.join(STATE_DIR, "guard-trigger.json")   # written just before a restart, if the drive still lets it
+GUARD_HISTORY = os.path.join(STATE_DIR, "guard-history.json")
+GUARD_EVERY = int(os.environ.get("BOXD_GUARD_EVERY", "15"))     # seconds between checks
+GUARD_GRACE = int(os.environ.get("BOXD_GUARD_GRACE", "120"))    # failing this long (and 4 checks) = restart
+GUARD_FAILS = 4
+GUARD_HANG = 20                 # a check that takes longer counts as failed
+GUARD_WINDOW = 12 * 3600
+GUARD_WARN = 3                  # restarts in the window that put a warning on the home page ("more than 2")
+GUARD_WAIT = tuple(int(m) for m in os.environ.get("BOXD_GUARD_WAIT", "5 10 30 60 120").split())
+                                # minutes up before a restart is allowed, by restarts already in the window
+RSTS = "/proc/device-tree/chosen/bootloader/rsts"   # Pi reset status: bit 0x20 = reset by the watchdog, not power-on
+
+
+def in_thread(fn, timeout):
+    """fn() in its own thread, waiting at most timeout s: a dead drive can hang a write for good."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(fn()), daemon=True)
+    t.start()
+    t.join(timeout)
+    return out[0] if out else None
+
+
+def sysrq_restart():
+    """Restart through the kernel: sync what it can, drives read-only, restart. systemctl would
+    have to load from the drive that is gone."""
+    for key, pause in (("s", 3), ("u", 2), ("b", 0)):
+        try:
+            with open("/proc/sysrq-trigger", "w") as f:
+                f.write(key)
+        except OSError:
+            pass
+        time.sleep(pause)
+
+
+def rsts():
+    try:
+        with open(RSTS, "rb") as f:
+            return int.from_bytes(f.read(4), "big")
+    except (OSError, ValueError):
+        return None
+
+
+class Guard:
+    """Clock, uptime, restart and files can be swapped for tests."""
+
+    def __init__(self, now=time.time, uptime=None, boot_id=None, restart=None, reset_status=rsts,
+                 alive=GUARD_ALIVE, trigger=GUARD_TRIGGER, history=GUARD_HISTORY, log_file=GUARD_LOG):
+        self.now, self.restart, self.reset_status = now, restart or sysrq_restart, reset_status
+        self.uptime = uptime or (lambda: float(read("/proc/uptime", "0").split()[0]))
+        self.boot = boot_id or read("/proc/sys/kernel/random/boot_id").strip()
+        self.alive, self.trigger, self.history_f, self.log_f = alive, trigger, history, log_file
+        self.history, self.fails, self.fail_since, self.why = [], 0, None, ""
+        self.hung, self.waiting, self.fired = None, False, False
+
+    def log(self, msg):
+        line = time.strftime("%Y-%m-%d %H:%M:%S %Z ", time.localtime(self.now())) + msg
+
+        def write():
+            print("guard: " + msg, flush=True)
+            os.makedirs(os.path.dirname(self.log_f), exist_ok=True)
+            if os.path.exists(self.log_f) and os.path.getsize(self.log_f) > 256 << 10:   # keep the newest half
+                with open(self.log_f, errors="replace") as f:
+                    keep = f.readlines()[-1000:]
+                with open(self.log_f, "w") as f:
+                    f.writelines(keep)
+            with open(self.log_f, "a") as f:
+                f.write(line + "\n")
+            return True
+        try:
+            in_thread(write, 3)
+        except Exception:
+            pass
+
+    def save(self, path, obj, sync=False):
+        def write():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+            try:
+                b = json.dumps(obj).encode()
+                os.write(fd, b)
+                os.ftruncate(fd, len(b))
+                if sync:
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+            return True
+        return write
+
+    def start(self):
+        """At boxd's start: load the history, and find out how the last run ended."""
+        try:
+            with open(self.history_f) as f:
+                self.history = [e for e in json.load(f) if isinstance(e, dict) and "t" in e][-50:]
+        except (OSError, ValueError, TypeError):
+            self.history = []
+        try:
+            with open(self.alive) as f:
+                last = json.load(f)
+        except FileNotFoundError:
+            last = None                         # the guard's first start on this box
+        except (OSError, ValueError):
+            last = {}
+        if last and last.get("boot") == self.boot:
+            return                              # only boxd restarted, not the box
+        r = self.reset_status()
+        self.log("box started" + (f" (Pi reset status 0x{r:x})" if r is not None else ""))
+        if last is None or last.get("clean"):
+            return
+        try:
+            with open(self.trigger) as f:
+                trig = json.load(f)
+        except (OSError, ValueError):
+            trig = None
+        t = float(last.get("t") or self.now())
+        if trig and trig.get("boot") == last.get("boot"):
+            kind, t = "guard", float(trig.get("t") or t)
+            text = f"The guard dog restarted the box: the drive stopped answering ({trig.get('why', '')})."
+        elif r is not None and not r & 0x20:
+            kind, text = "power", "The power was cut without a clean shutdown (unplugged, or the power failed)."
+        else:
+            kind, text = "self", ("The box restarted itself without a clean shutdown: the guard dog "
+                                  "(the drive stopped answering) or the Pi's own watchdog (the system stopped).")
+        try:
+            os.remove(self.trigger)
+        except OSError:
+            pass
+        self.event(kind, text, t)
+
+    def event(self, kind, text, t):
+        self.history = (self.history + [{"t": round(t), "kind": kind, "text": text}])[-50:]
+        in_thread(self.save(self.history_f, self.history), 3)
+        self.log(text)
+
+    def recent(self):
+        return sum(1 for e in self.history if e["kind"] in ("guard", "self") and e["t"] > self.now() - GUARD_WINDOW)
+
+    def check(self):
+        """(ok, why): write and sync the small file. A full drive is not a broken one."""
+        try:
+            self.save(self.alive, {"boot": self.boot, "t": round(self.now())}, sync=True)()
+            return True, ""
+        except OSError as e:
+            if e.errno in (28, 122):            # ENOSPC, EDQUOT
+                return True, ""
+            return False, e.strerror or str(e)
+
+    def tick(self):
+        if self.fired:
+            return
+        if self.hung and self.hung.is_alive():
+            ok, why = False, "a check is still waiting for the drive"
+        else:
+            out = []
+            self.hung = threading.Thread(target=lambda: out.append(self.check()), daemon=True)
+            self.hung.start()
+            self.hung.join(GUARD_HANG)
+            ok, why = out[0] if out else (False, f"the drive gave no answer in {GUARD_HANG} s")
+        now = self.now()
+        if ok:
+            if self.fails:
+                self.log(f"the drive answers again after {self.fails} failed check(s), {round(now - self.fail_since)} s")
+            self.fails, self.fail_since, self.waiting = 0, None, False
+            return
+        self.fails += 1
+        if self.fails == 1:
+            self.fail_since, self.why = now, why
+            self.log(f"drive check failed: {why}")
+        if self.fails < GUARD_FAILS or now - self.fail_since < GUARD_GRACE:
+            return
+        n = self.recent()
+        wait = GUARD_WAIT[min(n, len(GUARD_WAIT) - 1)] * 60
+        if self.uptime() < wait:
+            if not self.waiting:
+                self.waiting = True
+                self.log(f"the drive still isn't answering; cool-down: restart once the box has been up "
+                         f"{wait // 60} min ({n} restart(s) in the last 12 hours)")
+            return
+        self.fired = True
+        self.log(f"restarting the box: the drive has failed every check for {round(now - self.fail_since)} s ({self.why})")
+        in_thread(self.save(self.trigger, {"boot": self.boot, "t": round(now), "why": self.why}, sync=True), 5)
+        self.restart()
+
+    def stop(self):
+        """A normal stop (shutdown, restart, reinstall): mark it clean."""
+        in_thread(self.save(self.alive, {"boot": self.boot, "t": round(self.now()), "clean": True}, sync=True), 3)
+
+    def loop(self):
+        while True:
+            try:
+                self.tick()
+            except Exception as e:              # never let the guard die
+                self.log(f"guard error: {e!r}")
+            time.sleep(GUARD_EVERY)
+
+    def status(self):
+        n = self.recent()
+        last = next((e for e in reversed(self.history) if e["kind"] in ("guard", "self")), None)
+        return {"restarts_12h": n, "warn": n >= GUARD_WARN, "last": last, "failing_s": round(self.now() - self.fail_since) if self.fail_since else None}
+
+    def report(self):
+        try:
+            with open(self.log_f, errors="replace") as f:
+                lines = f.read()[-20000:].splitlines()[-60:]
+        except OSError:
+            lines = []
+        return {**self.status(), "events": self.history[-20:][::-1], "log": lines, "log_file": self.log_f}
+
+
+guard = Guard()
+
+
 def later(cmd):
     # reply first, then act, so the browser gets its answer
     threading.Timer(1.5, lambda: subprocess.run(cmd)).start()
@@ -964,6 +1186,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, doctor())
         if p == "/api/power":
             return self.send(200, power_status())
+        if p == "/api/guard":
+            return self.send(200, guard.report())
         if p == "/api/network":
             return self.send(200, network(parse_qs(urlsplit(self.path).query).get("range", ["30s"])[0]))
         if p == "/api/clients":
@@ -990,6 +1214,7 @@ class H(BaseHTTPRequestHandler):
 
 def stop(*_):
     net_save()
+    guard.stop()
     os._exit(0)
 
 
@@ -1004,4 +1229,6 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
     threading.Thread(target=sampler, daemon=True).start()
     threading.Thread(target=sum_worker, daemon=True).start()
+    guard.start()
+    threading.Thread(target=guard.loop, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()
