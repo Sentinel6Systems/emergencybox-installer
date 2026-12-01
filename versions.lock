@@ -35,3 +35,12 @@ COLLABORA_SERIES="26.04"
 COLLABORA_REPO="https://www.collaboraoffice.com/repos/CollaboraOnline/CODE-deb"
 COLLABORA_KEY_URL="https://collaboraoffice.com/downloads/gpg/collaboraonline-release-keyring.gpg"
 COLLABORA_SIGNER_FPR="7EB1530818B7683284483B7BD8915E456E7C440E"
+
+# --- App store (Android) ----------------------------------------------------------
+# Jellyfin's libre build (no Google services), from the makers' own GitHub release. Pinned.
+JELLYFIN_ANDROID_VERSION="2.7.3"
+JELLYFIN_ANDROID_URL="https://github.com/jellyfin/jellyfin-android/releases/download/v${JELLYFIN_ANDROID_VERSION}/jellyfin-android-v${JELLYFIN_ANDROID_VERSION}-libre-release.apk"
+JELLYFIN_ANDROID_SHA256="f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f"
+# The Fieldmap app is the second exception to "nothing floats", like fieldmap-server above: the
+# apps part takes the latest release and checks the .apk against the .sha256 file published with it.
+FIELDMAP_APP_REPO="Sentinel6Systems/fieldmap-android"

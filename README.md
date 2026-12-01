@@ -66,7 +66,10 @@ The App store (`http://box.lan/box/apps/`) offers installers to download: `.apk`
 `.exe`, `.msi`, `.msix`, `.appx` or `.zip` for Windows; `.deb`, `.rpm`, `.AppImage`, `.flatpak`,
 `.whl`, `.tar.gz` or `.tar.xz` for Linux. Put the version in the file name (`Fieldmap-0.2.7.apk`) and the
 page shows it, with the size and the file's SHA-256 so people can check it. A visitor sees their
-own kind of device first. Get the installers from the makers' own sites. Each app has a one-line
+own kind of device first. Get the installers from the makers' own sites. Two Android apps come
+that way by themselves when the box has internet: Jellyfin (the libre build, version pinned in
+`versions.lock`) and the Fieldmap app (the latest release, checked against the `.sha256` file
+published with it). `sudo ./install.sh apps` fetches them again or updates Fieldmap. Each app has a one-line
 description under its name: the box has its own for common apps (Brave, VLC, LibreOffice,
 Meshtastic and others), and the admin page (Content, Apps, Descriptions) sets or changes any of them.
 
