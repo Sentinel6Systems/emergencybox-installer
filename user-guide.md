@@ -13,9 +13,8 @@ Use your phone, tablet or laptop.
 4. Open your web browser.
 5. Type `http://box.lan` in the address bar.
 
-The home page opens. If it does not open, type the number address in the address bar instead.
-It looks like `10.1.2.1`. The **Address** line at the bottom of the home page shows it.
-Ask the person who looks after the box if you cannot see the home page.
+The home page opens. If it does not open, check that you are on the box Wi-Fi.
+Then ask the person who looks after the box.
 
 Your phone can say "No internet". This is normal. The box does not connect to the internet.
 Keep the Wi-Fi on. Do not let the phone change to mobile data for this network.
