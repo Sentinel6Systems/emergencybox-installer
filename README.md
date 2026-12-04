@@ -5,6 +5,8 @@ books, movies, maps, games, printing, file storage, an office suite for document
 spreadsheets, and shared notes and a calendar, all reachable from any phone or laptop that joins
 its Wi-Fi. No internet needed once it's installed.
 
+People who only use the box: see the [user guide](user-guide.md).
+
 ## What you need
 
 - A Raspberry Pi 4 or 5 (4 GB RAM or more) with an SSD, or a 64-bit PC or laptop
