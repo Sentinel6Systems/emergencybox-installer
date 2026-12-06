@@ -10,6 +10,7 @@ POST /api/admin/battery    {board, minutes, pct}            battery board and sh
 POST /api/admin/upload-check {kind, sub, name, size}       may this file go in, and under which name?
 POST /api/admin/upload?kind=..&sub=..&name=..   raw body    add a file to the content (streamed to disk)
     Movies: sub is "<library>/<Title>", and the files are named after the title (see store_name).
+POST /api/admin/mkdir      {kind: "movies", sub: "<library>/<Folder>"}   a new, empty movie/show/collection folder
 POST /api/admin/delete     {kind, sub, name}                remove a content file
 POST /api/admin/backup     {drive}                          My files + settings + map pairing to a USB drive
 POST /api/admin/restore    {drive, file, settings}          My files (and optionally Wi-Fi/user password, map pairing) back
@@ -20,7 +21,7 @@ It only listens on 127.0.0.1. Every request but login needs the session cookie; 
 needs the X-Box-Admin header (a cross-site form can't send it) and a same-site cookie.
 Settings live in box.conf, the installer's own file: the installer stays the one source of truth.
 """
-import hashlib, hmac, http.server, io, json, os, re, secrets, shutil, socketserver, subprocess, sys
+import hashlib, hmac, http.server, io, json, os, re, secrets, shutil, socketserver, stat, subprocess, sys
 import ssl, tarfile, tempfile, threading, time, urllib.parse, urllib.request, urllib.error
 
 E = os.environ.get
@@ -307,12 +308,48 @@ def kind_dir(kind, sub=""):
         if lib not in [l["id"] for l in jf_libs()]:
             raise ApiError(400, "Pick a library.")
         d = os.path.join(base, lib)
-        if folder:                      # a show's or movie's own folder: one level, plain name
-            if not SUB_OK.match(folder) or folder[0] in ". " or folder[-1] in ". ":
+        if folder:                      # a show's, movie's or collection's own folder: one level
+            if not folder_ok(d, folder):
                 raise ApiError(400, "Titles: letters, numbers, spaces and , . ! _ ( ) & ' - only.")
             d = os.path.join(d, folder)
         return d
     return base
+
+
+def folder_ok(lib_dir, folder):
+    """A folder in a media library: one level. A new one gets a plain name; one that is already
+    there (copied in, or named by a downloader with characters like ／ or ｜) is taken as it is."""
+    if not isinstance(folder, str) or not folder:
+        return False
+    if SUB_OK.match(folder) and folder[0] not in ". " and folder[-1] not in ". ":
+        return True
+    p = os.path.join(lib_dir, folder)
+    return bool(NAME_OK.match(folder)) and not folder.startswith(".") and os.path.isdir(p) and not os.path.islink(p)
+
+
+def make_dir(d, stop):
+    """Create d (and any missing parents up to stop) owned and moded like the folder it sits in,
+    so the owner can still copy into it without sudo."""
+    missing = []
+    while not os.path.isdir(d) and os.path.normpath(d) != os.path.normpath(stop):
+        missing.insert(0, d); d = os.path.dirname(d)
+    for m in missing:
+        os.mkdir(m)
+        try:
+            st = os.stat(os.path.dirname(m))
+            os.chown(m, st.st_uid, st.st_gid)
+            os.chmod(m, stat.S_IMODE(st.st_mode))
+        except OSError:
+            pass
+
+
+def lib_folders(d):
+    """The folders at the top of a media library, empty ones too (a collection just made)."""
+    try:
+        return sorted((n for n in os.listdir(d) if not n.startswith(".") and n != "lost+found"
+                       and os.path.isdir(os.path.join(d, n)) and not os.path.islink(os.path.join(d, n))), key=str.lower)
+    except OSError:
+        return []
 
 
 def game_systems():
@@ -350,7 +387,8 @@ def content():
         if kind == "games":
             groups = [{"id": s, "name": s, "files": list_files(os.path.join(d, s), 1, ends)} for s in game_systems()]
         elif kind == "movies":
-            groups = [{**l, "files": list_files(os.path.join(d, l["id"]), 3, ends)} for l in jf_libs()]
+            groups = [{**l, "files": list_files(os.path.join(d, l["id"]), 3, ends),
+                       "folders": lib_folders(os.path.join(d, l["id"]))} for l in jf_libs()]
         elif kind == "apps":
             groups = [{"id": k, "name": n, "files": list_files(os.path.join(d, k), 1, e)} for k, (n, e) in APP_SECTIONS.items()]
         elif kind == "maps":        # only the map layers: the map server keeps its own working files beside them
@@ -433,8 +471,8 @@ def store_name(kind, sub, name):
     stem, ext = os.path.splitext(name)
     ext = ext.lower()
     if ext in POSTERS:
-        if lib_type(lib) == "other":
-            raise ApiError(400, "Posters go in a movie's or a show's folder.")
+        if lib_type(lib) == "other":    # YouTube, music: a video's poster keeps its name (Video-poster.jpg)
+            return name
         return "poster" + (".jpg" if ext == ".jpeg" else ext)
     if lib_type(lib) != "movies":
         return name
@@ -851,6 +889,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, {"ok": True})
             if path == "/api/admin/delete":
                 return self.delete(b)
+            if path == "/api/admin/mkdir":
+                return self.mkdir(b)
             if path == "/api/admin/backup":
                 d = b.get("drive")
                 drive_path(d)
@@ -998,7 +1038,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise
         kind, sub = q["kind"], q.get("sub", "")
         first = kind == "movies" and name.lower().endswith(VIDEOS) and not has_video(kind_dir(kind, sub.partition("/")[0]))
-        os.makedirs(d, exist_ok=True)
+        make_dir(d, CONTENT_RW)
         final = os.path.join(d, name)
         tmp = os.path.join(d, f".{name}.upload-{secrets.token_hex(4)}")
         left = n
@@ -1021,6 +1061,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             jf_scan()
         msg = after_change(kind)
         self.send(200, {"ok": True, "message": msg, "name": name})
+
+    def mkdir(self, b):
+        kind, sub = b.get("kind", ""), b.get("sub", "")
+        lib, _, folder = sub.partition("/") if isinstance(sub, str) else ("", "", "")
+        if kind != "movies" or not folder:
+            raise ApiError(400, "Type the new folder's name.")
+        if "/" in folder:
+            raise ApiError(400, "One folder at a time: no / in the name.")
+        d = kind_dir(kind, sub)
+        if os.path.isdir(d):
+            return self.send(200, {"ok": True, "message": f"{folder} is already there: new files go in it."})
+        make_dir(d, CONTENT_RW)
+        log(f"mkdir {kind}/{sub}")
+        self.send(200, {"ok": True, "message": f"Folder {folder} made: new files go in it."})
 
     def drain(self, n, limit=64 << 20):
         """Read what the browser is still sending, so nginx gets our answer and not a reset (502).
