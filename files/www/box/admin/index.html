@@ -177,6 +177,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when = t => t ? new Date(t * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '';
 const size = n => n >= 1e9 ? (n/1e9).toFixed(1)+' GB' : n >= 1e6 ? (n/1e6).toFixed(0)+' MB' : Math.max(1, Math.round(n/1e3))+' KB';
 const H = {'X-Box-Admin':'1','Content-Type':'application/json'};
 let S = null, tab = null, polling = null;
@@ -312,7 +313,7 @@ function renderContent() {
     const draw = (n, pre) => Object.keys(n.dirs).sort((a, b) => a.localeCompare(b, undefined, {numeric: true})).map(k => { const [c, s] = tally(n.dirs[k]);
         const top = tab === 'movies' && !pre, act = top && g.id === lib && dirSel[lib] === k;
         return `<details class="fd${act ? ' act' : ''}"><summary><span title="${esc(pre + k)}">${esc(k)}</span><small>${c ? `${c} file${c === 1 ? '' : 's'} · ${size(s)}` : 'empty'}</small><div class="bts">${top ? `<button type="button" class="addh" data-g="${esc(g.id)}" data-dir="${esc(k)}">Add here</button>` : ''}<button type="button" data-g="${esc(g.id)}" data-dir="${esc(pre + k)}" data-c="${c}">Delete</button></div></summary><div class="fdin">${c ? draw(n.dirs[k], pre + k + '/') : '<p class="empty">Empty: use Add here.</p>'}</div></details>`; }).join('')
-      + n.files.sort((a, b) => a.leaf.localeCompare(b.leaf, undefined, {numeric: true})).map(f => `<div class="fl"><span title="${esc(f.name)}">${esc(f.leaf)}${loose(f) ? ' <b>· not in a folder</b>' : ''}</span><small>${size(f.size)}</small><button type="button" data-g="${esc(g.id)}" data-n="${esc(f.name)}">Delete</button></div>`).join('');
+      + n.files.sort((a, b) => a.leaf.localeCompare(b.leaf, undefined, {numeric: true})).map(f => `<div class="fl"><span title="${esc(f.name)}">${esc(f.leaf)}${loose(f) ? ' <b>· not in a folder</b>' : ''}</span><small>${tab === 'maps' ? (f.data_date ? 'map data ' + esc(f.data_date) + ' · ' : 'no data date · ') + 'file ' + when(f.mtime) + ' · ' : ''}${size(f.size)}</small><button type="button" data-g="${esc(g.id)}" data-n="${esc(f.name)}">Delete</button></div>`).join('');
     const rows = draw(tree, '');
     return (C.groups.length > 1 ? `<p class="note" style="margin:12px 0 0"><b>${esc(g.name)}</b> · ${g.files.length} file${g.files.length === 1 ? '' : 's'}${nl ? ` · <span style="color:var(--warn)">${nl} not in a folder: delete and add again</span>` : ''}</p>` : '') +
       `<div class="files">${rows || '<p class="empty">Nothing here yet.</p>'}</div>`;
@@ -465,14 +466,14 @@ async function upload(file, kind, sub) {
   catch (err) { u.classList.add('err'); u.querySelector('em').textContent = err.message; return; }
   return new Promise(res => {
     const x = new XMLHttpRequest();
-    x.open('POST', `/api/admin/upload?kind=${encodeURIComponent(kind)}&sub=${encodeURIComponent(sub)}&name=${encodeURIComponent(file.name)}`);
+    x.open('POST', `/api/admin/upload?kind=${encodeURIComponent(kind)}&sub=${encodeURIComponent(sub)}&name=${encodeURIComponent(file.name)}&mtime=${file.lastModified || 0}`);
     x.setRequestHeader('X-Box-Admin', '1');
     x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(e.loaded * 100 / e.total);
       u.querySelector('em').textContent = p + '% of ' + size(e.total); u.querySelector('i').style.width = p + '%'; } };
     const done = (ok, t) => { u.classList.toggle('err', !ok); u.querySelector('em').textContent = t; if (ok) setTimeout(() => u.remove(), 6000); res(); };
     x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
-      x.status === 200 ? done(true, (d.name && d.name !== file.name ? `Added as ${d.name}. ` : '') + (d.message || 'Added')) : done(false, d.error || 'Error ' + x.status);
-      if (x.status === 200 && kind === 'maps') poll(); };
+      x.status === 200 ? done(!d.warn, (d.name && d.name !== file.name ? `Added as ${d.name}. ` : '') + (d.message || 'Added')) : done(false, d.error || 'Error ' + x.status);
+      if (x.status === 200 && kind === 'maps') load(); };
     x.onerror = () => done(false, 'The connection broke off; try again.');
     x.send(file);
   });

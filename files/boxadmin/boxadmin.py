@@ -22,7 +22,7 @@ needs the X-Box-Admin header (a cross-site form can't send it) and a same-site c
 Settings live in box.conf, the installer's own file: the installer stays the one source of truth.
 """
 import hashlib, hmac, http.server, io, json, os, re, secrets, shutil, socketserver, stat, subprocess, sys
-import ssl, tarfile, tempfile, threading, time, urllib.parse, urllib.request, urllib.error
+import sqlite3, ssl, tarfile, tempfile, threading, time, urllib.parse, urllib.request, urllib.error
 
 E = os.environ.get
 INSTALLER = E("BOXADMIN_INSTALLER", "/home/admin/emergencybox")
@@ -39,6 +39,8 @@ JOBDIR = "/run/emergencybox/admin-job"
 LOG = "/var/log/emergency-box-admin.log"
 PORT = int(E("BOXADMIN_PORT", "8185"))
 CHUNK = 1 << 20
+TILE_CONTAINER = E("BOXADMIN_TILE_CONTAINER", "tileserver")       # the map server's Docker container
+TILE_URL = E("BOXADMIN_TILE_URL", "http://127.0.0.1:8080/")       # answers once the map server is up
 SESSION_HOURS = 8
 
 MAP_LAYERS = ["basemap", "contours", "hillshade", "hillshade-detail", "elevation", "extras", "usdata"]
@@ -374,10 +376,35 @@ def list_files(d, depth=2, ends=None):
                 continue
             p = os.path.join(root, f)
             try:
-                out.append({"name": f if rel == "." else os.path.join(rel, f), "size": os.path.getsize(p)})
+                out.append({"name": f if rel == "." else os.path.join(rel, f), "size": os.path.getsize(p),
+                        "mtime": int(os.path.getmtime(p))})
             except OSError:
                 pass
     return sorted(out, key=lambda x: x["name"].lower())
+
+
+_MB = {}
+
+
+def mbtiles_info(path):
+    """(usable, data date) of an .mbtiles file. Opened read-only: it has a tiles table, and the date is
+    the OpenStreetMap date fieldmap-server writes into its metadata (fieldmap:osm_date; files built
+    before that have Planetiler's own replication time, which fieldmap-server's layerfacts reads too)."""
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+        if _MB.get(path, (None,))[0] != key:
+            db = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=5)
+            try:
+                db.execute("select 1 from tiles limit 1").fetchone()
+                meta = dict(db.execute("select name, value from metadata").fetchall())
+            finally:
+                db.close()
+            when = re.match(r"\d{4}-\d{2}-\d{2}", meta.get("fieldmap:osm_date") or meta.get("planetiler:osm:osmosisreplicationtime") or "")
+            _MB[path] = (key, (True, when.group(0) if when and when.group(0) >= "2000" else ""))   # 1970 = "no date" in filtered builds
+        return _MB[path][1]
+    except (sqlite3.Error, OSError):
+        return (False, "")
 
 
 def content():
@@ -392,7 +419,10 @@ def content():
         elif kind == "apps":
             groups = [{"id": k, "name": n, "files": list_files(os.path.join(d, k), 1, e)} for k, (n, e) in APP_SECTIONS.items()]
         elif kind == "maps":        # only the map layers: the map server keeps its own working files beside them
-            groups = [{"id": "", "name": label, "files": [f for f in list_files(d, 1, ends) if f["name"][:-len(".mbtiles")] in MAP_LAYERS]}]
+            files = [f for f in list_files(d, 1, ends) if f["name"][:-len(".mbtiles")] in MAP_LAYERS]
+            for f in files:     # which map data it holds, not just when it was copied
+                f["data_date"] = mbtiles_info(os.path.join(d, f["name"]))[1]
+            groups = [{"id": "", "name": label, "files": files}]
         else:
             groups = [{"id": "", "name": label, "files": list_files(d, 1, ends)}]
         out[kind] = {"label": label, "groups": groups}
@@ -453,7 +483,7 @@ def upload_target(kind, sub, name, size):
         raise ApiError(400, f"{label} takes {', '.join(e)} files.")
     if kind == "maps" and name[:-len(".mbtiles")] not in MAP_LAYERS:
         raise ApiError(400, "Map files must be named like the map server's layers: " + ", ".join(f"{m}.mbtiles" for m in MAP_LAYERS))
-    space = free(CONTENT_RW) or {"free": 0}
+    space = free(d if kind == "maps" else CONTENT_RW) or {"free": 0}
     if size + RESERVE + (200 << 20) > space["free"]:
         room = max(0, space["free"] - RESERVE - (200 << 20))
         raise ApiError(507, f"Not enough room for {name}: it is {size >> 20} MB and there is room for {room >> 20} MB "
@@ -504,13 +534,34 @@ def jf_scan():
         log(f"jellyfin: library scan failed: {e!r}")
 
 
+def restart_tileserver():
+    """The map server keeps its map files open, so it only shows new ones after a restart.
+    Returns the message for the page; a failure starts with "Saved, but" and the page shows it as a warning."""
+    try:
+        r = subprocess.run(["docker", "restart", TILE_CONTAINER], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"maps: restart of {TILE_CONTAINER} failed: {e!r}")
+        return f"Saved, but the map server could not be restarted ({e}). The old map stays on screen until it is: sudo docker restart {TILE_CONTAINER}"
+    if r.returncode != 0:
+        log(f"maps: docker restart {TILE_CONTAINER} failed: {r.stderr.strip()[:300]}")
+        return f"Saved, but the map server did not restart ({r.stderr.strip()[:120]}). The old map stays on screen until it does: sudo docker restart {TILE_CONTAINER}"
+    for _ in range(40):
+        try:
+            urllib.request.urlopen(TILE_URL, timeout=3).close()
+            log("maps: map server restarted and answering")
+            return "Saved. The map server was restarted and is using the new file (reload the map; clear cached images if it looks the same)."
+        except Exception:
+            time.sleep(1)
+    log("maps: map server restarted but is not answering")
+    return "Saved, but the map server was restarted and is not answering yet. Give it a minute, then reload the map."
+
+
 def after_change(kind):
     if kind == "library" and shutil.which("box-kiwix-library"):
         subprocess.run(["box-kiwix-library"], capture_output=True, timeout=300)
         return "Library list rebuilt."
     if kind == "maps":
-        start_job("Map server picking up the new map files", installer("maps"))
-        return "The map server is picking up the change (a few minutes)."
+        return restart_tileserver()
     if kind == "movies":
         return "Jellyfin adds it by itself within a minute or two."
     return ""
@@ -792,14 +843,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def send(self, code, obj, cookie=None):
         body = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            if cookie is not None:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass        # the browser went away (a dropped upload): nobody is left to tell
 
     def ip(self):
         return self.headers.get("X-Real-IP") or self.client_address[0]
@@ -1047,11 +1101,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 while left > 0:
                     chunk = self.rfile.read(min(CHUNK, left))
                     if not chunk:
-                        raise ApiError(400, "The upload stopped part way.")
+                        log(f"upload FAILED {kind}/{sub}/{name}: the connection dropped after {n - left} of {n} bytes")
+                        raise ApiError(400, f"The upload stopped part way ({(n - left) >> 20} of {n >> 20} MB arrived). "
+                                            "The file already on the box was not changed.")
                     f.write(chunk)
                     left -= len(chunk)
                 f.flush(); os.fsync(f.fileno())
             os.chmod(tmp, 0o644)
+            if kind == "maps":
+                if not mbtiles_info(tmp)[0]:
+                    log(f"upload REFUSED {kind}/{sub}/{name}: not a usable .mbtiles file")
+                    raise ApiError(400, f"{name} is not a usable .mbtiles map file. It was not saved; the file already on the box was not changed.")
+                try:        # keep the build time of the file on the other computer: the box's own clock is often wrong
+                    t = int(q.get("mtime") or 0) / 1000
+                    if t > 0:
+                        os.utime(tmp, (t, t))
+                except (ValueError, OSError):
+                    pass
             os.replace(tmp, final)
         finally:
             if os.path.exists(tmp):
@@ -1060,7 +1126,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if first:
             jf_scan()
         msg = after_change(kind)
-        self.send(200, {"ok": True, "message": msg, "name": name})
+        self.send(200, {"ok": True, "message": msg, "name": name, "warn": msg.startswith("Saved, but")})
 
     def mkdir(self, b):
         kind, sub = b.get("kind", ""), b.get("sub", "")
