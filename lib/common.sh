@@ -16,7 +16,7 @@ export BOX_ETC="/etc/emergencybox"           # parts/, doctor.d/, firewall.d/, h
 export WWW_DIR="/var/www/emergencybox"
 
 CONFIG_KEYS="BOX_NAME BOX_SUBTITLE HOSTNAME DOMAIN WIFI_SSID WIFI_PASSWORD WIFI_CHANNEL COUNTRY
- HOTSPOT_IF HOTSPOT_IP ADMIN_PASSWORD USER_NAME USER_PASSWORD MAP_LAT MAP_LON MAP_ZOOM TIMEZONE
+ HOTSPOT_IF HOTSPOT_IP ADMIN_PASSWORD USER_NAME USER_PASSWORD TIMEZONE
  MYFILES_MAX_GB SPACE_RESERVE_GB FIELDMAP_REPO FIELDMAP_BRANCH FIELDMAP_DIR JELLYFIN_LIBRARIES EMULATORJS_ARCHIVE
  PI_POWER_OFF_ON_HALT PI_USB_QUIRKS MODULES"
 
@@ -40,7 +40,6 @@ load_config() {
   export BOX_NAME_UPPER="${BOX_NAME^^}"
   # box.css?v=<checksum of the stylesheets>: browsers fetch the new ones after an update instead of cached ones
   CSS_VERSION="$(cat "$dir"/files/www/box/assets/*.css | sha256sum | cut -c1-10)"; export CSS_VERSION
-  export MAP_PRINT_ZOOM=$((MAP_ZOOM + 1))
   export OWNER="${SUDO_USER:-$(id -un)}"
   [ "$OWNER" = root ] && OWNER="$(stat -c %U "$dir")"
   check_config
@@ -80,7 +79,7 @@ PY
 
 check_config() {
   local LC_ALL=C    # byte-wise patterns below, whatever the box's locale
-  local name='^[[:alnum:] ._-]+$' word='^[[:alnum:]._-]+$' pw='^[[:graph:]]+$' num='^-?[0-9]+(\.[0-9]+)?$' bad=""
+  local name='^[[:alnum:] ._-]+$' word='^[[:alnum:]._-]+$' pw='^[[:graph:]]+$' bad=""
   [[ $BOX_NAME =~ $name ]]        || bad+=" BOX_NAME"
   [[ $BOX_SUBTITLE =~ $name ]]    || bad+=" BOX_SUBTITLE"
   [[ $HOSTNAME =~ ^[a-z0-9-]+$ ]] || bad+=" HOSTNAME(lower-case letters, numbers, -)"
@@ -92,7 +91,6 @@ check_config() {
   [[ $ADMIN_PASSWORD =~ $pw ]]    || bad+=" ADMIN_PASSWORD"
   [[ $USER_NAME =~ $word ]]       || bad+=" USER_NAME"
   [[ $USER_PASSWORD =~ $pw ]]     || bad+=" USER_PASSWORD"
-  [[ $MAP_LAT =~ $num && $MAP_LON =~ $num && $MAP_ZOOM =~ ^[0-9]+$ ]] || bad+=" MAP_LAT/MAP_LON/MAP_ZOOM"
   [[ $MYFILES_MAX_GB =~ ^[0-9]+$ ]]   || bad+=" MYFILES_MAX_GB"
   [[ $SPACE_RESERVE_GB =~ ^[0-9]+$ ]] || bad+=" SPACE_RESERVE_GB"
   [[ $PISUGAR =~ ^(auto|splus|3|yes|no)$ ]] || bad+=" PISUGAR(auto, splus, 3 or no)"

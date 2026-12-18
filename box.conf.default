@@ -27,12 +27,6 @@ ADMIN_PASSWORD="keepready"                 # "admin": admin page, Jellyfin, Cali
 USER_NAME="user"                           # everyone else in the family
 USER_PASSWORD="stayready"
 
-# --- Where the maps open ----------------------------------------------------
-# Latitude/longitude of your area; zoom 4 shows the whole US, 9 a county.
-MAP_LAT="39.83"
-MAP_LON="-98.58"
-MAP_ZOOM=4
-
 # --- Optional: clock --------------------------------------------------------
 TIMEZONE=""                                # your time zone, e.g. "Europe/Berlin"; empty = leave as is
 

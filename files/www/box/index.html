@@ -127,7 +127,7 @@
 const KIWIX = '/kiwix';
 const book = n => `${KIWIX}/content/${n}/`;   // verify on the Pi: names come from library.xml
 const CFG = {
-  mapHome: '/map/#{{MAP_ZOOM}}/{{MAP_LAT}}/{{MAP_LON}}', // Fieldmap: #zoom/lat/lon from MAP_ZOOM/MAP_LAT/MAP_LON in box.conf
+  mapHome: '/map/',   // Fieldmap opens where this browser left it, or on the built regions the first time
   statsUrl: '/api/stats',
   statsEveryMs: 2000,
   shutdownUrl: '/api/shutdown',                // POST; endpoint still to build

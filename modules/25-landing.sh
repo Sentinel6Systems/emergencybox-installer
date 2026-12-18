@@ -22,7 +22,7 @@ else
   chmod -R u=rwX,go=rX "$WEB.new"
   rm -rf "$WEB.old"; [ -d "$WEB" ] && mv "$WEB" "$WEB.old"
   mv "$WEB.new" "$WEB"; rm -rf "$WEB.old"
-  ok "pages installed in $WEB (maps open at $MAP_LAT, $MAP_LON, zoom $MAP_ZOOM)"
+  ok "pages installed in $WEB"
 fi
 rm -rf "$NEW"
 
